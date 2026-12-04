@@ -166,20 +166,69 @@ class _HomePageState extends State<HomePage> {
   Future<void> swap() async {
     if(employees.length<2){message('Cadastre pelo menos dois funcionários.');return;}
     int a=employees.first['id'] as int,b=employees.last['id'] as int,day=0;
+    final reason=TextEditingController();
     await showDialog<void>(context:context,builder:(ctx)=>StatefulBuilder(builder:(ctx,setDialog)=>AlertDialog(
-      title:const Text('Trocar trabalho / folga'),
-      content:Column(mainAxisSize:MainAxisSize.min,children:[
-        DropdownButtonFormField<int>(value:a,decoration:const InputDecoration(labelText:'Funcionário A'),items:employees.map((e)=>DropdownMenuItem(value:e['id'] as int,child:Text(e['name'] as String))).toList(),onChanged:(v)=>setDialog(()=>a=v!)),
-        DropdownButtonFormField<int>(value:b,decoration:const InputDecoration(labelText:'Funcionário B'),items:employees.map((e)=>DropdownMenuItem(value:e['id'] as int,child:Text(e['name'] as String))).toList(),onChanged:(v)=>setDialog(()=>b=v!)),
-        DropdownButtonFormField<int>(value:day,decoration:const InputDecoration(labelText:'Dia'),items:List.generate(7,(i)=>DropdownMenuItem(value:i,child:Text(dayNames[i]+' '+week[i].day.toString()+'/'+week[i].month.toString()))),onChanged:(v)=>setDialog(()=>day=v!)),
-      ]),
-      actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Cancelar')),FilledButton(onPressed:()async{
-        final db=await LocalDatabase.instance.database;
-        final result=await ScheduleEngine.swap(db,a,b,week[day]);
-        if(ctx.mounted)Navigator.pop(ctx);
-        if(result!=null){message(result);}else{await refresh();message('Troca aplicada e validada.');}
-      },child:const Text('Validar troca'))],
+      shape:RoundedRectangleBorder(borderRadius:BorderRadius.circular(24)),
+      title:const Row(children:[Icon(Icons.swap_horiz_rounded,color:Color(0xFF5145CD)),SizedBox(width:9),Text('Registrar troca')]),
+      content:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,children:[
+        DropdownButtonFormField<int>(value:a,decoration:const InputDecoration(labelText:'Funcionário que cede a folga'),items:employees.map((e)=>DropdownMenuItem(value:e['id'] as int,child:Text(e['name'] as String))).toList(),onChanged:(v)=>setDialog(()=>a=v!)),
+        const SizedBox(height:8),
+        DropdownButtonFormField<int>(value:b,decoration:const InputDecoration(labelText:'Funcionário que assume o dia'),items:employees.map((e)=>DropdownMenuItem(value:e['id'] as int,child:Text(e['name'] as String))).toList(),onChanged:(v)=>setDialog(()=>b=v!)),
+        const SizedBox(height:8),
+        DropdownButtonFormField<int>(value:day,decoration:const InputDecoration(labelText:'Data da troca'),items:List.generate(7,(i)=>DropdownMenuItem(value:i,child:Text(dayNames[i]+' · '+dateLabel(week[i])))),onChanged:(v)=>setDialog(()=>day=v!)),
+        const SizedBox(height:12),
+        TextField(controller:reason,minLines:2,maxLines:4,decoration:const InputDecoration(labelText:'Motivo da troca *',hintText:'Ex.: compromisso pessoal, consulta, evento familiar…',alignLabelWithHint:true)),
+      ])),
+      actions:[
+        TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Cancelar')),
+        FilledButton.icon(onPressed:()async{
+          if(a==b){message('Escolha dois funcionários diferentes.');return;}
+          if(reason.text.trim().length<4){message('Informe o motivo da troca.');return;}
+          final db=await LocalDatabase.instance.database;
+          final result=await ScheduleEngine.swap(db,a,b,week[day]);
+          if(result!=null){if(ctx.mounted)Navigator.pop(ctx);message(result);return;}
+          await db.insert('swap_logs',{
+            'employee_a_id':a,'employee_b_id':b,'work_date':iso(week[day]),
+            'reason':reason.text.trim(),'created_at':DateTime.now().toIso8601String(),
+          });
+          if(ctx.mounted)Navigator.pop(ctx);
+          await refresh();
+          message('Troca validada e registrada no histórico.');
+        },icon:const Icon(Icons.verified_rounded),label:const Text('Validar e registrar')),
+      ],
     )));
+    reason.dispose();
+  }
+
+  Future<void> showSwapHistory() async {
+    await loadSwapLogs();
+    if(!mounted)return;
+    await showModalBottomSheet<void>(context:context,isScrollControlled:true,showDragHandle:true,builder:(ctx)=>SafeArea(
+      child:SizedBox(height:MediaQuery.of(ctx).size.height*.72,child:Padding(
+        padding:const EdgeInsets.fromLTRB(18,8,18,20),
+        child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+          const Text('Histórico de trocas',style:TextStyle(fontSize:22,fontWeight:FontWeight.w900,color:Color(0xFF192044))),
+          const SizedBox(height:4),
+          const Text('Registro das alterações realizadas na escala.',style:TextStyle(fontSize:12,color:Color(0xFF8589A2))),
+          const SizedBox(height:14),
+          Expanded(child:swapLogs.isEmpty
+            ? const Center(child:Column(mainAxisSize:MainAxisSize.min,children:[Icon(Icons.history_rounded,size:42,color:Color(0xFFB5B8CA)),SizedBox(height:10),Text('Nenhuma troca registrada ainda.',style:TextStyle(color:Color(0xFF8589A2))) ]))
+            : ListView.separated(itemCount:swapLogs.length,separatorBuilder:(_,__)=>const SizedBox(height:8),itemBuilder:(ctx,i){
+                final log=swapLogs[i];
+                final date=DateTime.tryParse(log['work_date'] as String? ?? '');
+                return Card(child:Padding(padding:const EdgeInsets.all(14),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+                  Row(children:[const Icon(Icons.swap_horiz_rounded,color:Color(0xFF5145CD)),const SizedBox(width:8),Expanded(child:Text(date==null?'Data indisponível':dateLabel(date),style:const TextStyle(fontWeight:FontWeight.w900,color:Color(0xFF192044)))),_tag('VALIDADA',const Color(0xFFE3F7F0),const Color(0xFF008C68))]),
+                  const SizedBox(height:8),
+                  Text('${log['employee_a_name']??'Funcionário'}  ⇄  ${log['employee_b_name']??'Funcionário'}',style:const TextStyle(fontSize:14,fontWeight:FontWeight.w800,color:Color(0xFF343957))),
+                  const SizedBox(height:6),
+                  Text('Motivo: ${log['reason']}',style:const TextStyle(fontSize:12,color:Color(0xFF737993),height:1.4)),
+                  const SizedBox(height:5),
+                  Text('Registrada em ${(DateTime.tryParse(log['created_at'] as String? ?? '')==null)?'—':dateLabel(DateTime.parse(log['created_at'] as String))}',style:const TextStyle(fontSize:10,color:Color(0xFFA2A6B8))),
+                ])));
+              })),
+        ]),
+      )),
+    ));
   }
 
   Future<void> exportPdf() async {
