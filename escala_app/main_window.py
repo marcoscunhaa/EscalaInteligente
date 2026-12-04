@@ -12,10 +12,10 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QButtonGroup, QC
                                QStackedWidget, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 
 from . import database as dbm
-from .dialogs import EmployeeDialog, HolidayDialog
+from .dialogs import EmployeeDialog, HolidayDialog, HoursAdjustDialog
 from .pdf_export import export_week_pdf
 from .rules import (DAYS, DAY_SHORT, analyze_week, fmt_shifts, generate_week, is_open,
-                    national_holidays, plan_swap, shift_hours, week_days)
+                    national_holidays, plan_hour_adjustments, plan_swap, shift_hours, week_days)
 from .theme import PALETTE as P
 from .theme import apply_theme, brand_icon, nav_icon
 from .widgets import (ROLE_EMP, ROLE_EXTRA, ROLE_LINE, ROLE_STATE, ROLE_TONE, AlertsPanel,
@@ -40,6 +40,12 @@ def labeled(text: str, widget: QWidget) -> QVBoxLayout:
     box.addWidget(lab)
     box.addWidget(widget)
     return box
+
+
+def _employee_tuple(e: dict) -> tuple:
+    """Funcionário -> tupla na ordem esperada por database.update_employee."""
+    return (e["name"], e["role"], e["store"], e["shift1_start"], e["shift1_end"],
+            e.get("shift2_start") or "", e.get("shift2_end") or "", int(round(e["target_hours"])))
 
 
 def pointer(button: QPushButton) -> QPushButton:
@@ -588,12 +594,28 @@ class MainWindow(QMainWindow):
         if not data["emps"]:
             QMessageBox.information(self, "Equipe vazia", "Cadastre funcionários antes de gerar a escala.")
             return
+        adjustable, blocked = plan_hour_adjustments(data["emps"])
+        if blocked:
+            lines = "\n".join(f'• {e["name"]}: {reason}' for e, reason in blocked)
+            QMessageBox.warning(self, "Jornada abaixo da meta",
+                                "A escala não pode ser gerada com jornada menor que a meta semanal. Estes "
+                                "funcionários não conseguem completá-la dentro dos limites legais:\n\n"
+                                + lines + "\n\nRevise o cadastro em “Equipe” e tente novamente.")
+            return
         if data["has"]:
             ask = QMessageBox.question(self, "Substituir escala?",
                                        "Já existe uma escala para esta semana. Gerar de novo vai substituir "
                                        "as trocas feitas manualmente. Deseja continuar?")
             if ask != QMessageBox.StandardButton.Yes:
                 return
+        if adjustable:
+            dlg = HoursAdjustDialog(self, adjustable)
+            if not dlg.exec():
+                return
+            for emp_id, option in dlg.choices.items():
+                dbm.update_employee(emp_id, _employee_tuple(option.emp))
+            data = self._week_data(week)
+            s = data["settings"]
         result, alerts = generate_week(week, data["emps"], data["open_days"], data["holidays"],
                                        s["min_staff"], data["assign"], s["sunday_weeks"])
         rows = [(eid, d.isoformat(), w) for eid, m in result.items() for d, w in m.items()]

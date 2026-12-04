@@ -35,6 +35,15 @@ automaticamente (nada é apagado).
 - Cobertura mínima por loja em cada dia e aviso de trabalho em feriados (Lei 10.101/2000, art. 6º-A,
   exige autorização em convenção coletiva).
 
+### Meta semanal de horas
+A escala não é gerada com jornada menor que a meta. Quando 5 dias × horas por dia ficam abaixo da meta
+(por exemplo 40 h para uma meta de 42 h), o app calcula os minutos que faltam por dia (24 min, no
+exemplo) e propõe como completar: **sair mais tarde**, **voltar mais cedo do intervalo** (sempre
+mantendo 1 h de intervalo) ou **entrar mais cedo**. Só são oferecidas opções que respeitam os limites
+de 10 h por dia, 44 h por semana e 11 h de descanso entre jornadas. Você escolhe, e o novo horário é
+salvo no cadastro e usado na escala. Se não houver ajuste legal possível, a geração é bloqueada com o
+motivo. O formulário de cadastro também tem o botão "Ajustar horário para fechar a meta".
+
 ### Trocas de folga
 Em um dia, um colega está de folga e o outro trabalha. Quem folgava assume o dia e compensa folgando em
 outro dia da semana (você escolhe ou deixa em "Automática"), e o colega faz o inverso. Os dois seguem com

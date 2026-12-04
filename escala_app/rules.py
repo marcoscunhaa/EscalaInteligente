@@ -82,8 +82,11 @@ def employee_alerts(e: dict) -> list[Alert]:
     daily = shift_hours(e)
     weekly = daily * WORK_DAYS
     target = float(e.get("target_hours") or 0)
-    if target and abs(weekly - target) > 0.01:
-        out.append(_warn(f"O horário cadastrado fecha {weekly:g} h por semana e a meta é {target:g} h."))
+    if target and weekly < target - 0.01:
+        out.append(_warn(f"O horário cadastrado fecha {weekly:g} h por semana, abaixo da meta de {target:g} h. "
+                         "Ao gerar a escala, o app sugere o ajuste do horário."))
+    elif target and weekly > target + 0.01:
+        out.append(_warn(f"O horário cadastrado fecha {weekly:g} h por semana, acima da meta de {target:g} h."))
     if daily > 10:
         out.append(_warn(f"Jornada de {daily:g} h por dia passa do limite legal de 10 h (8 h normais + 2 h extras)."))
     if weekly > 44:
@@ -106,6 +109,79 @@ def employee_alerts(e: dict) -> list[Alert]:
     if rest < MIN_INTERJORNADA_H:
         out.append(_warn(f"Descanso de {rest:g} h entre uma jornada e a seguinte; o mínimo legal é {MIN_INTERJORNADA_H} h."))
     return out
+
+
+# ------------------------------------------------- ajuste de horário para a meta
+@dataclass
+class HourOption:
+    key: str        # "later" | "break" | "earlier"
+    label: str
+    extra_min: int  # minutos acrescentados por dia de trabalho
+    emp: dict       # funcionário com os horários já ajustados
+
+
+def _hm(minutes: int) -> str:
+    return f"{minutes // 60:02d}:{minutes % 60:02d}"
+
+
+def below_target(e: dict) -> bool:
+    """A jornada cadastrada (5 dias) fecha menos horas do que a meta semanal?"""
+    target = float(e.get("target_hours") or 0)
+    return bool(target) and shift_hours(e) * WORK_DAYS < target - 0.01
+
+
+def hour_options(e: dict, work_days: int = WORK_DAYS) -> list[HourOption]:
+    """Formas de completar a meta semanal acrescentando minutos a cada dia de trabalho.
+
+    Só devolve opções que não criem nenhum alerta novo de jornada (limites diários e semanais,
+    intervalo mínimo e descanso entre jornadas). Lista vazia = não há ajuste válido.
+    """
+    if not below_target(e) or shift_hours(e) <= 0:
+        return []
+    target_min = round(float(e["target_hours"]) * 60)
+    daily = round(shift_hours(e) * 60)
+    need = -(-(target_min - work_days * daily) // work_days)  # teto da divisão
+    if need <= 0:
+        return []
+    old_warns = {a.text for a in employee_alerts(e) if a.level == "warn"}
+    has2 = bool(e.get("shift2_start") and e.get("shift2_end"))
+    cands: list[tuple[str, str, dict]] = []
+
+    end_key = "shift2_end" if has2 else "shift1_end"
+    end = to_min(e[end_key]) + need
+    if end <= 23 * 60 + 59:
+        cands.append(("later", f"Sair {need} min mais tarde", {**e, end_key: _hm(end)}))
+    if has2:
+        back = to_min(e["shift2_start"]) - need
+        if back >= to_min(e["shift1_end"]) + 60:  # o intervalo continua com ao menos 1 h
+            cands.append(("break", f"Voltar {need} min mais cedo do intervalo", {**e, "shift2_start": _hm(back)}))
+    start = to_min(e["shift1_start"]) - need
+    if start >= 0:
+        cands.append(("earlier", f"Entrar {need} min mais cedo", {**e, "shift1_start": _hm(start)}))
+
+    out = []
+    for key, label, new in cands:
+        new_warns = {a.text for a in employee_alerts(new) if a.level == "warn"}
+        if new_warns <= old_warns:
+            out.append(HourOption(key, label, need, new))
+    return out
+
+
+def plan_hour_adjustments(employees: list[dict]):
+    """Separa quem está abaixo da meta em: (ajustáveis [(func, opções)], bloqueados [(func, motivo)])."""
+    adjustable, blocked = [], []
+    for e in employees:
+        if not below_target(e):
+            continue
+        opts = hour_options(e)
+        if opts:
+            adjustable.append((e, opts))
+        elif float(e["target_hours"]) > 44:
+            blocked.append((e, f'a meta de {float(e["target_hours"]):g} h passa do limite de 44 h semanais'))
+        else:
+            blocked.append((e, "nenhum ajuste cabe nos limites de jornada diária, intervalo e descanso "
+                               "entre jornadas; revise o cadastro"))
+    return adjustable, blocked
 
 
 # -------------------------------------------------------------------- feriados

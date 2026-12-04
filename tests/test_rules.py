@@ -140,3 +140,44 @@ def test_employee_alerts():
     assert any("Descanso" in a.text for a in R.employee_alerts(night))
     perfect = emp(1, s1=("08:00", "12:00"), s2=("14:00", "18:24"), target=42)
     assert not [a for a in R.employee_alerts(perfect) if a.level == "warn"]
+
+
+# ------------------------------------------------ ajuste de horário para a meta
+def test_hour_options_complete_the_target():
+    e = emp(1)  # 08-12 + 15-19 = 40 h/sem, meta 42 -> faltam 24 min por dia
+    assert R.below_target(e)
+    opts = {o.key: o for o in R.hour_options(e)}
+    assert set(opts) == {"later", "break", "earlier"}
+    assert all(o.extra_min == 24 for o in opts.values())
+    assert opts["later"].emp["shift2_end"] == "19:24"
+    assert opts["break"].emp["shift2_start"] == "14:36"
+    assert opts["earlier"].emp["shift1_start"] == "07:36"
+    for o in opts.values():
+        assert abs(R.shift_hours(o.emp) * 5 - 42) < 1e-9
+        assert not R.below_target(o.emp)
+
+
+def test_hour_options_respect_break_and_rest_limits():
+    # intervalo de 1 h: voltar mais cedo quebraria o mínimo de 1 h, então não é oferecido
+    e = emp(1, s1=("08:00", "12:00"), s2=("13:00", "17:00"))
+    keys = {o.key for o in R.hour_options(e)}
+    assert "break" not in keys and "later" in keys
+    # entrar mais cedo que 00:00 não existe
+    e = emp(2, s1=("00:10", "04:00"), s2=("05:00", "09:00"), target=45)
+    assert "earlier" not in {o.key for o in R.hour_options(e)}
+
+
+def test_plan_blocks_when_target_cannot_be_met_legally():
+    over = emp(1, target=50)  # acima de 44 h por semana
+    single = emp(2, s1=("08:00", "12:00"), s2=None)  # 4 h/dia: completar exigiria jornada contínua > 6 h
+    ok = emp(3)
+    adjustable, blocked = R.plan_hour_adjustments([over, single, ok])
+    assert [e["id"] for e, _ in adjustable] == [3]
+    assert {e["id"] for e, _ in blocked} == {1, 2}
+    assert "44 h" in dict((e["id"], r) for e, r in blocked)[1]
+
+
+def test_plan_ignores_people_already_at_or_above_target():
+    exact = emp(1, s1=("08:00", "12:00"), s2=("14:00", "18:24"))  # 8,4 h = 42 h
+    above = emp(2, target=36)
+    assert R.plan_hour_adjustments([exact, above]) == ([], [])

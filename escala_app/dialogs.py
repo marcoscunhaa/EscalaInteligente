@@ -2,11 +2,11 @@
 from __future__ import annotations
 
 from PySide6.QtCore import QDate, QTime, Qt
-from PySide6.QtWidgets import (QCheckBox, QCompleter, QDateEdit, QDialog, QFormLayout, QGridLayout,
-                               QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPushButton, QSpinBox,
-                               QTimeEdit, QVBoxLayout)
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QCompleter, QDateEdit, QDialog, QFormLayout,
+                               QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QMessageBox,
+                               QPushButton, QScrollArea, QSpinBox, QTimeEdit, QVBoxLayout, QWidget)
 
-from .rules import employee_alerts, shift_hours, to_min
+from .rules import (WORK_DAYS, employee_alerts, fmt_shifts, hour_options, shift_hours, to_min)
 
 
 def _time_edit(h: int, m: int) -> QTimeEdit:
@@ -86,6 +86,11 @@ class EmployeeDialog(QDialog):
         self.preview.setTextFormat(Qt.TextFormat.RichText)
         self.preview.setWordWrap(True)
         lay.addWidget(self.preview)
+        self._fix = None
+        self.fix_btn = QPushButton("Ajustar horário para fechar a meta")
+        self.fix_btn.setObjectName("secondary")
+        self.fix_btn.clicked.connect(self.apply_fix)
+        lay.addWidget(self.fix_btn)
 
         buttons = QHBoxLayout()
         buttons.addStretch()
@@ -142,6 +147,22 @@ class EmployeeDialog(QDialog):
         if not alerts:
             lines.append("<span style='color:#047857'>• Jornada dentro dos limites conferidos pelo app.</span>")
         self.preview.setText("<br>".join(lines))
+        options = hour_options(e) if daily > 0 else []
+        self._fix = options[0] if options else None
+        self.fix_btn.setVisible(self._fix is not None)
+        if self._fix:
+            self.fix_btn.setText(f"Ajustar horário para fechar a meta ({self._fix.label.lower()})")
+
+    def apply_fix(self) -> None:
+        if not self._fix:
+            return
+        new = self._fix.emp
+        self.s1a.setTime(_qtime(new["shift1_start"]))
+        self.s1b.setTime(_qtime(new["shift1_end"]))
+        if new.get("shift2_start"):
+            self.s2a.setTime(_qtime(new["shift2_start"]))
+            self.s2b.setTime(_qtime(new["shift2_end"]))
+        self.update_preview()
 
     def accept_data(self) -> None:
         name, role, store = (self.name.text().strip(), self.role.text().strip(), self.store.text().strip())
@@ -161,6 +182,74 @@ class EmployeeDialog(QDialog):
                 return
         self.result_data = (name, role, store, e["shift1_start"], e["shift1_end"],
                             e["shift2_start"], e["shift2_end"], int(e["target_hours"]))
+        self.accept()
+
+
+class HoursAdjustDialog(QDialog):
+    """Propõe, para cada pessoa abaixo da meta, como completar as horas semanais."""
+
+    def __init__(self, parent, adjustable: list):
+        super().__init__(parent)
+        self.setWindowTitle("Ajustar horários para fechar a meta")
+        self.setMinimumWidth(680)
+        self.choices = {e["id"]: opts[0] for e, opts in adjustable}  # padrão: 1ª sugestão
+        self._rows = []
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(30, 26, 30, 24)
+        lay.setSpacing(14)
+        title = QLabel("Ajustar horários para fechar a meta")
+        title.setObjectName("dialogTitle")
+        sub = QLabel("A escala não pode ficar abaixo da meta semanal. Escolha como completar as horas de "
+                     "cada pessoa: o novo horário será salvo no cadastro e usado na escala.")
+        sub.setObjectName("muted")
+        sub.setWordWrap(True)
+        lay.addWidget(title)
+        lay.addWidget(sub)
+
+        inner = QWidget()
+        il = QVBoxLayout(inner)
+        il.setContentsMargins(0, 0, 6, 0)
+        il.setSpacing(10)
+        for e, opts in adjustable:
+            box = QFrame()
+            box.setObjectName("card")
+            bl = QVBoxLayout(box)
+            bl.setContentsMargins(18, 14, 18, 14)
+            bl.setSpacing(6)
+            name = QLabel(e["name"])
+            name.setObjectName("cardTitle")
+            weekly = shift_hours(e) * WORK_DAYS
+            now = QLabel(f'Hoje: {fmt_shifts(e)} · {weekly:g} h por semana (meta de {e["target_hours"]:g} h)')
+            now.setObjectName("muted")
+            combo = QComboBox()
+            for o in opts:
+                combo.addItem(f"{o.label}: {fmt_shifts(o.emp)}")
+            bl.addWidget(name)
+            bl.addWidget(now)
+            bl.addWidget(combo)
+            il.addWidget(box)
+            self._rows.append((e, opts, combo))
+        il.addStretch()
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setMinimumHeight(min(135 * len(adjustable) + 10, 420))
+        scroll.setWidget(inner)
+        lay.addWidget(scroll, 1)
+
+        buttons = QHBoxLayout()
+        buttons.addStretch()
+        cancel = QPushButton("Cancelar")
+        cancel.setObjectName("secondary")
+        ok = QPushButton("Aplicar e gerar escala")
+        cancel.clicked.connect(self.reject)
+        ok.clicked.connect(self.accept_data)
+        buttons.addWidget(cancel)
+        buttons.addWidget(ok)
+        lay.addLayout(buttons)
+
+    def accept_data(self) -> None:
+        self.choices = {e["id"]: opts[max(combo.currentIndex(), 0)] for e, opts, combo in self._rows}
         self.accept()
 
 
