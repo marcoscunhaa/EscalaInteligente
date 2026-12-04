@@ -24,6 +24,29 @@ void main() {
       expect(result, DateTime(2026,12,3));
     });
   });
+  group('ScheduleEngine.respectsMinimumStaffing', () {
+    test('bloqueia uma segunda folga quando só pode haver uma por dia', () {
+      expect(
+        ScheduleEngine.respectsMinimumStaffing({2}, [0, 0, 1, 0, 0, 0, 0], 1, {0, 1, 2, 3, 4, 5, 6}),
+        isFalse,
+      );
+    });
+
+    test('permite a primeira folga quando ainda há capacidade', () {
+      expect(
+        ScheduleEngine.respectsMinimumStaffing({2}, [0, 0, 0, 0, 0, 0, 0], 1, {0, 1, 2, 3, 4, 5, 6}),
+        isTrue,
+      );
+    });
+
+    test('não aplica mínimo de equipe em dia em que a loja está fechada', () {
+      expect(
+        ScheduleEngine.respectsMinimumStaffing({6}, [0, 0, 0, 0, 0, 0, 2], 1, {0, 1, 2, 3, 4, 5}),
+        isTrue,
+      );
+    });
+  });
+
   group('ScheduleEngine.effectiveShift', () {
     test('completa 42 horas reduzindo o intervalo de almoço quando possível', () {
       final shift = ScheduleEngine.effectiveShift({
