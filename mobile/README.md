@@ -13,6 +13,16 @@ Aplicativo Flutter/Dart para Android e iOS, reconstruído a partir dos recursos 
 ## Pasta local
 Na primeira inicialização, o app cria a pasta privada `EscalaInteligente` dentro do diretório de documentos/dados do aplicativo e cria `escala.db`. Não há envio automático à nuvem. A desinstalação pode apagar os dados; faça backup antes de trocar de aparelho.
 
+## Design
+O visual segue uma linha corporativa: azul-marinho e azul royal, verde-água para folgas e detalhes em dourado, com sombras leves em camadas.
+- `lib/theme/app_theme.dart`: paleta (`AppColors`), sombras (`AppShadows`) e `ThemeData` global.
+- `lib/widgets/ui_kit.dart`: componentes reutilizáveis (`SoftCard`, `StatusPill`, `IconBadge`, `HeroPanel`, `DayCell`, etc.).
+
+## Builds automáticos (GitHub Actions)
+O workflow `.github/workflows/mobile-build.yml` roda a cada push em `main`, `feature/flutter-mobile` e `feature/remake-visual-mobile` (e manualmente em *Actions → Run workflow*) e publica dois artefatos:
+- **jornada-5x2-android-apk**: APK de release para instalar direto no Android.
+- **jornada-5x2-ios-ipa-unsigned**: IPA do iOS **sem assinatura**. Ele compila, mas não instala em iPhone como está: é preciso assiná-lo (Apple Developer Program, ou re-assinatura via AltStore/Sideloadly com Apple ID). Para publicar na App Store/TestFlight, será necessário configurar certificado e perfil de provisionamento como *secrets* do repositório.
+
 ## Gerar as pastas nativas Android/iOS
 O repositório contém o código Flutter e as dependências. Com o Flutter SDK instalado, gere os projetos nativos uma vez dentro da pasta `mobile`:
 

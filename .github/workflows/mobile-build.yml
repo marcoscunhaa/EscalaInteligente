@@ -1,0 +1,115 @@
+name: Build Mobile (Android + iOS)
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+      - feature/flutter-mobile
+      - feature/remake-visual-mobile
+    paths:
+      - "mobile/**"
+      - ".github/workflows/mobile-build.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mobile-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  android:
+    name: Android (APK)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Set up Java
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Generate Android project files
+        run: |
+          flutter create --platforms=android --project-name=escala_inteligente /tmp/escala_native
+          cp -R /tmp/escala_native/android mobile/android
+          sed -i 's/android:label="[^"]*"/android:label="Jornada 5x2"/' mobile/android/app/src/main/AndroidManifest.xml
+
+      - name: Install Flutter dependencies
+        working-directory: mobile
+        run: flutter pub get
+
+      - name: Analyze (informational)
+        working-directory: mobile
+        continue-on-error: true
+        run: flutter analyze
+
+      - name: Run unit tests
+        working-directory: mobile
+        run: flutter test
+
+      - name: Build release APK
+        working-directory: mobile
+        run: flutter build apk --release
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: jornada-5x2-android-apk
+          path: mobile/build/app/outputs/flutter-apk/app-release.apk
+          if-no-files-found: error
+          retention-days: 14
+
+  ios:
+    name: iOS (IPA sem assinatura)
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Generate iOS project files
+        run: |
+          flutter create --platforms=ios --project-name=escala_inteligente /tmp/escala_native
+          cp -R /tmp/escala_native/ios mobile/ios
+          PLIST=mobile/ios/Runner/Info.plist
+          /usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName 'Jornada 5x2'" "$PLIST" \
+            || /usr/libexec/PlistBuddy -c "Add :CFBundleDisplayName string 'Jornada 5x2'" "$PLIST"
+
+      - name: Install Flutter dependencies
+        working-directory: mobile
+        run: flutter pub get
+
+      - name: Build iOS release (sem assinatura)
+        working-directory: mobile
+        run: flutter build ios --release --no-codesign
+
+      - name: Package unsigned IPA
+        working-directory: mobile
+        run: |
+          mkdir -p build/ipa/Payload
+          cp -R build/ios/iphoneos/Runner.app build/ipa/Payload/
+          cd build/ipa
+          zip -qry jornada-5x2-ios-unsigned.ipa Payload
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: jornada-5x2-ios-ipa-unsigned
+          path: mobile/build/ipa/jornada-5x2-ios-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 14
