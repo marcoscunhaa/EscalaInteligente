@@ -1,5 +1,7 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'package:pdf/widgets.dart' as pw;
+import 'package:printing/printing.dart';
 import 'data/local_database.dart';
 import 'domain/schedule_engine.dart';
 
@@ -139,6 +141,36 @@ class _HomePageState extends State<HomePage> {
     )));
   }
 
+  Future<void> exportPdf() async {
+    if(assignments.isEmpty){message('Gere uma escala antes de exportar.');return;}
+    final doc=pw.Document();
+    final rows=<List<String>>[['Funcionário','Loja',...dayNames,'Horas']];
+    for(final e in employees){
+      var hours=0.0;
+      final cells=<String>[];
+      for(final d in week){
+        final matches=assignments.where((a)=>a['employee_id']==e['id']&&a['work_date']==iso(d));
+        final row=matches.isEmpty?null:matches.first;
+        final worked=row?['worked']==1;
+        cells.add(row==null?'—':worked?'Trabalho':'Folga');
+        if(worked){
+          int mins(Object? a,Object? b){if(a==null||b==null)return 0;int m(String s)=>int.parse(s.substring(0,2))*60+int.parse(s.substring(3,5));return m(b as String)-m(a as String);}
+          hours+=(mins(e['shift1_start'],e['shift1_end'])+mins(e['shift2_start'],e['shift2_end']))/60;
+        }
+      }
+      rows.add([e['name'] as String,e['store'] as String,...cells,hours.toStringAsFixed(1)+'h']);
+    }
+    doc.addPage(pw.MultiPage(build:(ctx)=>[
+      pw.Header(level:0,child:pw.Text('ESCALA SEMANAL')),
+      pw.Text(iso(week.first)+' a '+iso(week.last)),
+      pw.SizedBox(height:16),
+      pw.Table.fromTextArray(data:rows,headerDecoration:const pw.BoxDecoration(color:pw.PdfColor(0.12,0.22,0.34)),headerStyle:pw.TextStyle(color:pw.PdfColors.white,fontWeight:pw.FontWeight.bold),cellStyle:const pw.TextStyle(fontSize:8)),
+      pw.SizedBox(height:12),
+      pw.Text('Documento gerado pelo Escala Inteligente. Confira as regras aplicáveis antes de publicar.'),
+    ]));
+    await Printing.layoutPdf(onLayout:(format)=>doc.save());
+  }
+
   Future<void> saveDays() async {
     final db=await LocalDatabase.instance.database;
     await db.update('settings',{'open_days':jsonEncode(openDays.toList()..sort())},where:'id=1');
@@ -174,6 +206,7 @@ class _HomePageState extends State<HomePage> {
       Row(children:[IconButton(onPressed:()=>setState(()=>selectedDate=selectedDate.subtract(const Duration(days:7))),icon:const Icon(Icons.chevron_left)),Expanded(child:Text(iso(week.first)+' — '+iso(week.last),textAlign:TextAlign.center)),IconButton(onPressed:()=>setState(()=>selectedDate=selectedDate.add(const Duration(days:7))),icon:const Icon(Icons.chevron_right))]),
       SizedBox(width:double.infinity,child:FilledButton.icon(onPressed:generate,icon:const Icon(Icons.auto_awesome),label:const Text('Gerar escala 5×2'))),
       const SizedBox(height:8),SizedBox(width:double.infinity,child:OutlinedButton.icon(onPressed:swap,icon:const Icon(Icons.swap_horiz),label:const Text('Trocar trabalho / folga'))),
+      const SizedBox(height:8),SizedBox(width:double.infinity,child:OutlinedButton.icon(onPressed:exportPdf,icon:const Icon(Icons.picture_as_pdf_outlined),label:const Text('Exportar PDF'))),
     ]))),
     const SizedBox(height:12),
     ...employees.map((e){
