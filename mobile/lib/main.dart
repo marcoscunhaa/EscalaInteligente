@@ -62,6 +62,7 @@ class _HomePageState extends State<HomePage> {
   List<Map<String,Object?>> assignments = [];
   Set<int> openDays = {0,1,2,3,4,5,6};
   Set<int> priorityDays = {};
+  int targetHours = 42;
   List<Map<String,Object?>> swapLogs = [];
   String? dataPath;
   static const dayNames = ['Seg','Ter','Qua','Qui','Sex','Sáb','Dom'];
@@ -75,13 +76,16 @@ class _HomePageState extends State<HomePage> {
 
   Future<void> loadData() async {
     final db=await LocalDatabase.instance.database;
+    final settings=await db.query('settings',where:'id=1');
+    final selectedTarget=(settings.first['target_hours'] as num).toInt()==40?40:42;
+    await db.update('employees',{'target_hours':selectedTarget.toDouble()});
     final people=await db.query('employees',where:'active=1',orderBy:'store,name');
     final rows=await db.query('assignments');
-    final settings=await db.query('settings',where:'id=1');
     if(!mounted)return;
     setState((){
       employees=people;
       assignments=rows;
+      targetHours=selectedTarget;
       openDays=(jsonDecode(settings.first['open_days'] as String) as List).cast<int>().toSet();
       priorityDays=(jsonDecode(settings.first['priority_days'] as String) as List).cast<int>().toSet();
       dataPath=LocalDatabase.instance.dataDirectory;
@@ -99,9 +103,11 @@ class _HomePageState extends State<HomePage> {
   void message(String value)=>ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(value)));
   Future<void> refresh() async {
     final db=await LocalDatabase.instance.database;
+    final settings=await db.query('settings',where:'id=1');
+    final selectedTarget=(settings.first['target_hours'] as num).toInt()==40?40:42;
     final people=await db.query('employees',where:'active=1',orderBy:'store,name');
     final rows=await db.query('assignments');
-    if(mounted)setState(() { employees=people; assignments=rows; });
+    if(mounted)setState(() { employees=people; assignments=rows; targetHours=selectedTarget; });
     await loadSwapLogs();
   }
 
@@ -113,8 +119,6 @@ class _HomePageState extends State<HomePage> {
     final e1=TextEditingController(text:employee?['shift1_end'] as String? ?? '12:00');
     final s2=TextEditingController(text:employee?['shift2_start'] as String? ?? '15:00');
     final e2=TextEditingController(text:employee?['shift2_end'] as String? ?? '19:00');
-    final savedTarget=(employee?['target_hours'] as num?)?.toInt() ?? 42;
-    int targetHours=savedTarget==40?40:42;
     bool second=employee?['shift2_start']!=null;
     final form=GlobalKey<FormState>();
     await showModalBottomSheet<void>(context:context,isScrollControlled:true,showDragHandle:true,builder:(ctx)=>StatefulBuilder(builder:(ctx,refreshSheet)=>Padding(
@@ -126,9 +130,7 @@ class _HomePageState extends State<HomePage> {
         Row(children:[Expanded(child:field(s1,'Entrada 1')),const SizedBox(width:8),Expanded(child:field(e1,'Saída 1'))]),
         SwitchListTile(contentPadding:EdgeInsets.zero,title:const Text('Possui segundo período?'),value:second,onChanged:(v)=>refreshSheet(()=>second=v)),
         if(second)Row(children:[Expanded(child:field(s2,'Entrada 2')),const SizedBox(width:8),Expanded(child:field(e2,'Saída 2'))]),
-        const Text('Meta semanal',style:TextStyle(fontWeight:FontWeight.w700,color:Color(0xFF343957))),
-        const SizedBox(height:7),
-        DropdownButtonFormField<int>(value:targetHours,decoration:const InputDecoration(prefixIcon:Icon(Icons.timelapse_rounded),labelText:'Carga horária semanal'),items:const [DropdownMenuItem(value:40,child:Text('40 horas por semana')),DropdownMenuItem(value:42,child:Text('42 horas por semana'))],onChanged:(v)=>refreshSheet(()=>targetHours=v??42)),
+        Container(padding:const EdgeInsets.all(12),decoration:BoxDecoration(color:const Color(0xFFEDEBFF),borderRadius:BorderRadius.circular(13)),child:Row(children:[const Icon(Icons.timelapse_rounded,color:Color(0xFF5145CD)),const SizedBox(width:9),Expanded(child:Text('Carga horária da equipe: $targetHours horas por semana. Ajuste em Preferências.',style:const TextStyle(fontSize:12,fontWeight:FontWeight.w700,color:Color(0xFF5145CD))))])),
         const SizedBox(height:12),
         FilledButton(onPressed:()async{
           if(!form.currentState!.validate())return;
@@ -267,8 +269,10 @@ class _HomePageState extends State<HomePage> {
 
   Future<void> saveDays() async {
     final db=await LocalDatabase.instance.database;
-    await db.update('settings',{'open_days':jsonEncode(openDays.toList()..sort()),'priority_days':jsonEncode(priorityDays.toList()..sort())},where:'id=1');
-    message('Dias de funcionamento e prioridades salvos.');
+    await db.update('settings',{'open_days':jsonEncode(openDays.toList()..sort()),'priority_days':jsonEncode(priorityDays.toList()..sort()),'target_hours':targetHours.toDouble()},where:'id=1');
+    await db.update('employees',{'target_hours':targetHours.toDouble()});
+    await refresh();
+    message('Preferências da escala salvas para toda a equipe.');
   }
 
   @override
@@ -468,6 +472,26 @@ class _HomePageState extends State<HomePage> {
 
   Widget settingsPage()=>ListView(padding: const EdgeInsets.fromLTRB(18, 8, 18, 24), children: [
     _heading('Preferências', 'Ajuste o funcionamento da sua operação.'),
+    Card(child:Padding(padding:const EdgeInsets.all(17),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+      Row(children:[
+        Container(width:40,height:40,decoration:BoxDecoration(color:const Color(0xFFEDEBFF),borderRadius:BorderRadius.circular(13)),child:const Icon(Icons.timelapse_rounded,color:Color(0xFF5145CD))),
+        const SizedBox(width:11),
+        const Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+          Text('Carga horária da equipe',style:TextStyle(fontWeight:FontWeight.w900,fontSize:15,color:Color(0xFF192044))),
+          Text('A mesma meta será aplicada a todos os funcionários.',style:TextStyle(fontSize:11,color:Color(0xFF8589A2))),
+        ])),
+      ]),
+      const SizedBox(height:12),
+      SegmentedButton<int>(
+        segments:const [ButtonSegment(value:40,label:Text('40 horas'),icon:Icon(Icons.schedule_rounded)),ButtonSegment(value:42,label:Text('42 horas'),icon:Icon(Icons.bolt_rounded))],
+        selected:{targetHours},onSelectionChanged:(v)=>setState(()=>targetHours=v.first),
+        style:ButtonStyle(visualDensity:VisualDensity.comfortable),
+      ),
+      const SizedBox(height:8),
+      const Text('O sistema calcula a duração diária e ajusta o retorno do intervalo ou o horário de saída para completar a meta.',style:TextStyle(fontSize:11,color:Color(0xFF737993),height:1.45)),
+      const SizedBox(height:8),
+      SizedBox(width:double.infinity,child:FilledButton.icon(onPressed:saveDays,icon:const Icon(Icons.save_rounded),label:const Text('Aplicar à equipe'))),
+    ]))),
     Card(child: Padding(padding: const EdgeInsets.all(17), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       Row(children: [
         Container(width:40,height:40,decoration:BoxDecoration(color:const Color(0xFFEDEBFF),borderRadius:BorderRadius.circular(13)),child:const Icon(Icons.storefront_rounded,color:Color(0xFF5145CD))),
