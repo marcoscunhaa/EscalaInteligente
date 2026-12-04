@@ -17,7 +17,33 @@ class EscalaApp extends StatelessWidget {
   Widget build(BuildContext context) => MaterialApp(
     title: 'Escala Inteligente',
     debugShowCheckedModeBanner: false,
-    theme: ThemeData(useMaterial3: true, colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF24466B)), scaffoldBackgroundColor: const Color(0xFFF4F6FA)),
+    theme: ThemeData(
+      useMaterial3: true,
+      colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF5B4BDB)).copyWith(
+        primary: const Color(0xFF5145CD), secondary: const Color(0xFF00A6A6),
+        tertiary: const Color(0xFFFFA62B), surface: Colors.white,
+      ),
+      scaffoldBackgroundColor: const Color(0xFFF5F6FC),
+      appBarTheme: const AppBarTheme(backgroundColor: Color(0xFFF5F6FC), foregroundColor: Color(0xFF192044), elevation: 0),
+      cardTheme: CardThemeData(color: Colors.white, elevation: 0, margin: const EdgeInsets.only(bottom: 12),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22), side: const BorderSide(color: Color(0xFFE9EAF4)))),
+      inputDecorationTheme: InputDecorationTheme(
+        filled: true, fillColor: const Color(0xFFF6F7FC),
+        border: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide.none),
+        enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: const BorderSide(color: Color(0xFFE8EAF4))),
+        focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: const BorderSide(color: Color(0xFF5B4BDB), width: 1.5)),
+      ),
+      filledButtonTheme: FilledButtonThemeData(style: FilledButton.styleFrom(backgroundColor: const Color(0xFF5145CD), foregroundColor: Colors.white,
+        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 15), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(15)),
+        textStyle: const TextStyle(fontWeight: FontWeight.w700))),
+      outlinedButtonTheme: OutlinedButtonThemeData(style: OutlinedButton.styleFrom(foregroundColor: const Color(0xFF5145CD),
+        side: const BorderSide(color: Color(0xFFD9D7F7)), padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(15)), textStyle: const TextStyle(fontWeight: FontWeight.w700))),
+      navigationBarTheme: NavigationBarThemeData(backgroundColor: Colors.white, indicatorColor: const Color(0xFFE9E7FF), elevation: 8,
+        labelTextStyle: WidgetStateProperty.resolveWith((states) => TextStyle(fontSize: 12,
+          fontWeight: states.contains(WidgetState.selected) ? FontWeight.w800 : FontWeight.w500,
+          color: states.contains(WidgetState.selected) ? const Color(0xFF5145CD) : const Color(0xFF7D829B)))),
+    ),
     home: const HomePage(),
   );
 }
@@ -183,7 +209,18 @@ class _HomePageState extends State<HomePage> {
     if(loading)return const Scaffold(body:Center(child:CircularProgressIndicator()));
     final pages=[employeesPage(),schedulePage(),settingsPage()];
     return Scaffold(
-      appBar:AppBar(title:const Column(crossAxisAlignment:CrossAxisAlignment.start,children:[Text('ESCALA',style:TextStyle(fontWeight:FontWeight.w900,letterSpacing:2)),Text('GESTÃO DE JORNADAS · 5×2',style:TextStyle(fontSize:10,letterSpacing:1))])),
+      appBar: AppBar(toolbarHeight: 78, title: Row(children: [
+        Container(width: 44, height: 44, decoration: BoxDecoration(
+          gradient: const LinearGradient(colors: [Color(0xFF6557E8), Color(0xFF00A6A6)], begin: Alignment.topLeft, end: Alignment.bottomRight),
+          borderRadius: BorderRadius.circular(15), boxShadow: const [BoxShadow(color: Color(0x225B4BDB), blurRadius: 12, offset: Offset(0, 5))]),
+          child: const Icon(Icons.calendar_month_rounded, color: Colors.white, size: 24)),
+        const SizedBox(width: 12),
+        const Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+          Text('Scale 5x2 Smart', style: TextStyle(fontSize: 19, fontWeight: FontWeight.w900, letterSpacing: -0.5)),
+          SizedBox(height: 2),
+          Text('GESTÃO INTELIGENTE DE JORNADAS', style: TextStyle(fontSize: 9, fontWeight: FontWeight.w700, letterSpacing: 1.05, color: Color(0xFF8589A2))),
+        ]),
+      ])),
       body:SafeArea(child:IndexedStack(index:tab,children:pages)),
       bottomNavigationBar:NavigationBar(selectedIndex:tab,onDestinationSelected:(v)=>setState(()=>tab=v),destinations:const[
         NavigationDestination(icon:Icon(Icons.groups_outlined),label:'Equipe'),
@@ -193,52 +230,173 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
-  Widget employeesPage()=>RefreshIndicator(onRefresh:refresh,child:ListView(padding:const EdgeInsets.all(16),children:[
-    Row(children:[Expanded(child:Text('Funcionários',style:Theme.of(context).textTheme.headlineSmall?.copyWith(fontWeight:FontWeight.bold))),FilledButton.icon(onPressed:()=>employeeForm(),icon:const Icon(Icons.add),label:const Text('Adicionar'))]),
-    const SizedBox(height:8),Text(employees.length.toString()+' funcionário(s) ativo(s)'),
-    const SizedBox(height:12),
-    if(employees.isEmpty)const Text('Sua equipe aparecerá aqui. Cadastre o primeiro funcionário.'),
-    ...employees.map((e)=>Card(child:ListTile(isThreeLine:true,leading:CircleAvatar(child:Text((e['name'] as String).substring(0,1).toUpperCase())),title:Text(e['name'] as String,style:const TextStyle(fontWeight:FontWeight.bold)),subtitle:Text((e['role'] as String)+' · '+(e['store'] as String)+'\n'+(e['shift1_start'] as String)+'–'+(e['shift1_end'] as String)+' · Meta '+(e['target_hours'] as num).toStringAsFixed(0)+'h/sem'),trailing:PopupMenuButton<String>(onSelected:(v)async{if(v=='edit'){await employeeForm(e);}else{final db=await LocalDatabase.instance.database;await db.update('employees',{'active':0},where:'id=?',whereArgs:[e['id']]);await refresh();}},itemBuilder:(_)=>const[PopupMenuItem(value:'edit',child:Text('Editar')),PopupMenuItem(value:'delete',child:Text('Excluir'))])))),
-  ]));
+  Widget _heading(String title, String subtitle, {Widget? action}) => Padding(
+    padding: const EdgeInsets.fromLTRB(2, 10, 2, 16),
+    child: Row(children: [
+      Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text(title, style: const TextStyle(fontSize: 25, fontWeight: FontWeight.w900, color: Color(0xFF192044), letterSpacing: -0.7)),
+        const SizedBox(height: 4),
+        Text(subtitle, style: const TextStyle(fontSize: 12, color: Color(0xFF8589A2))),
+      ])),
+      if (action != null) action,
+    ]),
+  );
 
-  Widget schedulePage()=>ListView(padding:const EdgeInsets.all(16),children:[
-    Text('Escala semanal',style:Theme.of(context).textTheme.headlineSmall?.copyWith(fontWeight:FontWeight.bold)),
-    Card(child:Padding(padding:const EdgeInsets.all(12),child:Column(children:[
-      Row(children:[IconButton(onPressed:()=>setState(()=>selectedDate=selectedDate.subtract(const Duration(days:7))),icon:const Icon(Icons.chevron_left)),Expanded(child:Text(iso(week.first)+' — '+iso(week.last),textAlign:TextAlign.center)),IconButton(onPressed:()=>setState(()=>selectedDate=selectedDate.add(const Duration(days:7))),icon:const Icon(Icons.chevron_right))]),
-      SizedBox(width:double.infinity,child:FilledButton.icon(onPressed:generate,icon:const Icon(Icons.auto_awesome),label:const Text('Gerar escala 5×2'))),
-      const SizedBox(height:8),SizedBox(width:double.infinity,child:OutlinedButton.icon(onPressed:swap,icon:const Icon(Icons.swap_horiz),label:const Text('Trocar trabalho / folga'))),
-      const SizedBox(height:8),SizedBox(width:double.infinity,child:OutlinedButton.icon(onPressed:exportPdf,icon:const Icon(Icons.picture_as_pdf_outlined),label:const Text('Exportar PDF'))),
-    ]))),
-    const SizedBox(height:12),
-    ...employees.map((e){
+  Widget _tag(String text, Color bg, Color fg) => Container(
+    padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
+    decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(9)),
+    child: Text(text, style: TextStyle(fontSize: 10, color: fg, fontWeight: FontWeight.w800)),
+  );
+
+  Widget employeesPage()=>RefreshIndicator(
+    color: const Color(0xFF5145CD), onRefresh: refresh,
+    child: ListView(padding: const EdgeInsets.fromLTRB(18, 8, 18, 24), children: [
+      _heading('Sua equipe', 'Pessoas, funções e jornadas em um só lugar.',
+        action: FilledButton.icon(onPressed: ()=>employeeForm(), icon: const Icon(Icons.add_rounded, size: 18), label: const Text('Adicionar'))),
+      Row(children: [
+        Expanded(child: _metric(employees.length.toString(), 'PESSOAS ATIVAS', Icons.groups_rounded, const Color(0xFF5145CD))),
+        const SizedBox(width: 10),
+        Expanded(child: _metric(employees.map((e)=>e['store']).toSet().length.toString(), 'LOJAS', Icons.storefront_rounded, const Color(0xFF00A6A6))),
+      ]),
+      const SizedBox(height: 18),
+      if(employees.isEmpty) Container(padding: const EdgeInsets.all(24), decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(22), border: Border.all(color: const Color(0xFFE9EAF4))), child: Column(children: [
+        const Icon(Icons.group_add_rounded, size: 42, color: Color(0xFF9B95E8)),
+        const SizedBox(height: 12),
+        const Text('Sua equipe começa aqui', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: Color(0xFF192044))),
+        const SizedBox(height: 6),
+        const Text('Adicione funcionários para organizar as jornadas e montar escalas 5×2.', textAlign: TextAlign.center, style: TextStyle(color: Color(0xFF8589A2), height: 1.4)),
+        const SizedBox(height: 16),
+        FilledButton.icon(onPressed: ()=>employeeForm(), icon: const Icon(Icons.add), label: const Text('Cadastrar primeiro funcionário')),
+      ])),
+      ...employees.map((e) {
+        final name=e['name'] as String;
+        return Card(child: Padding(padding: const EdgeInsets.all(14), child: Row(children: [
+          Container(width: 48, height: 48, decoration: BoxDecoration(gradient: const LinearGradient(colors: [Color(0xFF6557E8), Color(0xFF00A6A6)]), borderRadius: BorderRadius.circular(16)), child: Center(child: Text(name.isEmpty?'?':name.substring(0,1).toUpperCase(), style: const TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.w900)))),
+          const SizedBox(width: 12),
+          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(name, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: Color(0xFF192044))),
+            const SizedBox(height: 3),
+            Text((e['role'] as String)+' · '+(e['store'] as String), style: const TextStyle(fontSize: 11, color: Color(0xFF8589A2))),
+            const SizedBox(height: 7),
+            Wrap(spacing: 6, children: [
+              _tag((e['shift1_start'] as String)+'–'+(e['shift1_end'] as String), const Color(0xFFEDEBFF), const Color(0xFF5145CD)),
+              _tag((e['target_hours'] as num).toStringAsFixed(0)+'h/sem', const Color(0xFFE3F7F4), const Color(0xFF008C83)),
+            ]),
+          ])),
+          PopupMenuButton<String>(icon: const Icon(Icons.more_vert_rounded, color: Color(0xFF8589A2)), onSelected:(v)async{
+            if(v=='edit'){await employeeForm(e);}else{final db=await LocalDatabase.instance.database;await db.update('employees',{'active':0},where:'id=?',whereArgs:[e['id']]);await refresh();}
+          }, itemBuilder:(_)=>const [PopupMenuItem(value:'edit',child:Text('Editar cadastro')),PopupMenuItem(value:'delete',child:Text('Excluir funcionário'))]),
+        ])));
+      }),
+    ]),
+  );
+
+  Widget _metric(String value, String label, IconData icon, Color color) => Container(
+    padding: const EdgeInsets.all(14), decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(18), border: Border.all(color: const Color(0xFFE9EAF4))),
+    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Container(width: 34, height: 34, decoration: BoxDecoration(color: color.withOpacity(.12), borderRadius: BorderRadius.circular(11)), child: Icon(icon, color: color, size: 19)),
+      const SizedBox(height: 10),
+      Text(value, style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w900, color: Color(0xFF192044))),
+      Text(label, style: const TextStyle(fontSize: 10, color: Color(0xFF8589A2), fontWeight: FontWeight.w600)),
+    ]),
+  );
+
+  Widget schedulePage()=>ListView(padding: const EdgeInsets.fromLTRB(18, 8, 18, 24), children: [
+    _heading('Sua escala', 'Planeje a semana com clareza e equilíbrio.'),
+    Container(padding: const EdgeInsets.all(17), decoration: BoxDecoration(
+      gradient: const LinearGradient(colors: [Color(0xFF5145CD), Color(0xFF7668EA), Color(0xFF00A6A6)], begin: Alignment.topLeft, end: Alignment.bottomRight),
+      borderRadius: BorderRadius.circular(24), boxShadow: const [BoxShadow(color: Color(0x245B4BDB), blurRadius: 18, offset: Offset(0, 8))]),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [const Icon(Icons.date_range_rounded, color: Colors.white70, size: 18), const SizedBox(width: 7),
+          const Text('VISÃO SEMANAL', style: TextStyle(color: Colors.white70, fontSize: 10, letterSpacing: 1.2, fontWeight: FontWeight.w800)),
+          const Spacer(), Container(padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5), decoration: BoxDecoration(color: Colors.white.withOpacity(.17), borderRadius: BorderRadius.circular(20)), child: const Text('5×2', style: TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.w900)))]),
+        const SizedBox(height: 12),
+        Row(children: [
+          IconButton.filledTonal(style: IconButton.styleFrom(backgroundColor: Colors.white.withOpacity(.16), foregroundColor: Colors.white), onPressed:()=>setState(()=>selectedDate=selectedDate.subtract(const Duration(days:7))), icon: const Icon(Icons.chevron_left_rounded)),
+          Expanded(child: Column(children: [
+            Text(iso(week.first)+' — '+iso(week.last), style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.w900)),
+            Text(week.first.year.toString(), style: const TextStyle(color: Colors.white70, fontSize: 11)),
+          ])),
+          IconButton.filledTonal(style: IconButton.styleFrom(backgroundColor: Colors.white.withOpacity(.16), foregroundColor: Colors.white), onPressed:()=>setState(()=>selectedDate=selectedDate.add(const Duration(days:7))), icon: const Icon(Icons.chevron_right_rounded)),
+        ]),
+        const SizedBox(height: 10),
+        SizedBox(width: double.infinity, child: FilledButton.icon(style: FilledButton.styleFrom(backgroundColor: Colors.white, foregroundColor: const Color(0xFF5145CD)), onPressed: generate, icon: const Icon(Icons.auto_awesome_rounded), label: const Text('Gerar escala 5×2'))),
+      ]),
+    ),
+    const SizedBox(height: 12),
+    Row(children: [
+      Expanded(child: OutlinedButton.icon(onPressed:swap, icon: const Icon(Icons.swap_horiz_rounded), label: const Text('Trocar folga'))),
+      const SizedBox(width: 10),
+      Expanded(child: OutlinedButton.icon(onPressed:exportPdf, icon: const Icon(Icons.picture_as_pdf_rounded), label: const Text('Exportar PDF'))),
+    ]),
+    const SizedBox(height: 20),
+    Row(children: [const Expanded(child: Text('Distribuição da equipe', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w900, color: Color(0xFF192044)))), _tag(employees.length.toString()+' pessoas', const Color(0xFFEDEBFF), const Color(0xFF5145CD))]),
+    const SizedBox(height: 10),
+    if(employees.isEmpty) const Text('Cadastre funcionários na aba Equipe para visualizar a escala.'),
+    ...employees.map((e) {
       final days=week.map((d)=>assignments.where((a)=>a['employee_id']==e['id']&&a['work_date']==iso(d)).map((a)=>a['worked']).firstOrNull).toList();
       final count=days.where((v)=>v==1).length;
-      return Card(child:Padding(padding:const EdgeInsets.all(12),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
-        Text((e['name'] as String)+' · '+(e['store'] as String),style:const TextStyle(fontWeight:FontWeight.bold)),
-        const SizedBox(height:8),
-        Row(children:List.generate(7,(i)=>Expanded(child:Padding(padding:const EdgeInsets.symmetric(horizontal:2),child:Column(children:[
-          Text(dayNames[i],style:const TextStyle(fontSize:10,color:Colors.blueGrey)),
-          const SizedBox(height:4),
-          Container(width:double.infinity,padding:const EdgeInsets.symmetric(vertical:9),decoration:BoxDecoration(color:days[i]==1?const Color(0xFFE2F3EB):days[i]==0?const Color(0xFFEDEBFA):const Color(0xFFF0F2F5),borderRadius:BorderRadius.circular(8)),child:Icon(days[i]==1?Icons.work_outline:days[i]==0?Icons.hotel_outlined:Icons.remove,size:16)),
+      return Card(child: Padding(padding: const EdgeInsets.fromLTRB(13,14,13,13), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(e['name'] as String, style: const TextStyle(fontWeight: FontWeight.w800, color: Color(0xFF192044), fontSize: 14)),
+            const SizedBox(height: 2), Text(e['store'] as String, style: const TextStyle(color: Color(0xFF8589A2), fontSize: 11)),
+          ])),
+          _tag(count.toString()+'/5 dias', count==5?const Color(0xFFE3F7F0):const Color(0xFFFFF2DF), count==5?const Color(0xFF008C68):const Color(0xFFB87513)),
+        ]),
+        const SizedBox(height: 13),
+        Row(children: List.generate(7,(i)=>Expanded(child: Padding(padding: const EdgeInsets.symmetric(horizontal: 2), child: Column(children: [
+          Text(dayNames[i], style: const TextStyle(fontSize: 9, fontWeight: FontWeight.w700, color: Color(0xFF8589A2))),
+          const SizedBox(height: 6),
+          Container(height: 42, decoration: BoxDecoration(
+            color: days[i]==1?const Color(0xFFE4E1FF):days[i]==0?const Color(0xFFE1F6F3):const Color(0xFFF0F1F7),
+            borderRadius: BorderRadius.circular(11), border: Border.all(color: days[i]==1?const Color(0xFFD5D0FF):days[i]==0?const Color(0xFFC8EBE5):const Color(0xFFE8EAF2))),
+            child: Center(child: Icon(days[i]==1?Icons.work_rounded:days[i]==0?Icons.coffee_rounded:Icons.remove_rounded, size: 17, color: days[i]==1?const Color(0xFF5145CD):days[i]==0?const Color(0xFF008C83):const Color(0xFFB4B8C8)))),
         ]))))),
-        const SizedBox(height:8),Text(count.toString()+'/5 dias de trabalho'),
+        const SizedBox(height: 10),
+        Row(children: [
+          Container(width:7,height:7,decoration:const BoxDecoration(color:Color(0xFF5145CD),shape:BoxShape.circle)),
+          const SizedBox(width:5),const Text('Trabalho',style:TextStyle(fontSize:10,color:Color(0xFF8589A2))),
+          const SizedBox(width:14),Container(width:7,height:7,decoration:const BoxDecoration(color:Color(0xFF00A6A6),shape:BoxShape.circle)),
+          const SizedBox(width:5),const Text('Folga',style:TextStyle(fontSize:10,color:Color(0xFF8589A2))),
+        ]),
       ])));
     }),
   ]);
 
-  Widget settingsPage()=>ListView(padding:const EdgeInsets.all(16),children:[
-    Text('Configurações',style:Theme.of(context).textTheme.headlineSmall?.copyWith(fontWeight:FontWeight.bold)),
-    Card(child:Padding(padding:const EdgeInsets.all(16),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
-      const Text('Dias de funcionamento',style:TextStyle(fontWeight:FontWeight.bold,fontSize:17)),
-      const Text('A loja precisa funcionar em pelo menos cinco dias.'),
-      ...List.generate(7,(i)=>CheckboxListTile(contentPadding:EdgeInsets.zero,title:Text(['Segunda','Terça','Quarta','Quinta','Sexta','Sábado','Domingo'][i]),value:openDays.contains(i),onChanged:(v)=>setState(()=>v==true?openDays.add(i):openDays.remove(i)))),
-      FilledButton(onPressed:openDays.length<5?null:saveDays,child:const Text('Salvar funcionamento')),
+  Widget settingsPage()=>ListView(padding: const EdgeInsets.fromLTRB(18, 8, 18, 24), children: [
+    _heading('Preferências', 'Ajuste o funcionamento da sua operação.'),
+    Card(child: Padding(padding: const EdgeInsets.all(17), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Row(children: [
+        Container(width:40,height:40,decoration:BoxDecoration(color:const Color(0xFFEDEBFF),borderRadius:BorderRadius.circular(13)),child:const Icon(Icons.storefront_rounded,color:Color(0xFF5145CD))),
+        const SizedBox(width:11),
+        const Expanded(child: Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+          Text('Dias de funcionamento',style:TextStyle(fontWeight:FontWeight.w900,fontSize:15,color:Color(0xFF192044))),
+          Text('Selecione os dias em que a loja abre.',style:TextStyle(fontSize:11,color:Color(0xFF8589A2))),
+        ])),
+      ]),
+      const SizedBox(height:10),
+      ...List.generate(7,(i)=>CheckboxListTile(contentPadding:EdgeInsets.zero,activeColor:const Color(0xFF5145CD),
+        title:Text(['Segunda-feira','Terça-feira','Quarta-feira','Quinta-feira','Sexta-feira','Sábado','Domingo'][i],style:const TextStyle(fontSize:13,fontWeight:FontWeight.w600,color:Color(0xFF343957))),
+        value:openDays.contains(i),onChanged:(v)=>setState(()=>v==true?openDays.add(i):openDays.remove(i)))),
+      const SizedBox(height:5),
+      SizedBox(width:double.infinity,child:FilledButton(onPressed:openDays.length<5?null:saveDays,child:const Text('Salvar dias de funcionamento'))),
     ]))),
-    Card(child:Padding(padding:const EdgeInsets.all(16),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
-      const Text('Armazenamento local',style:TextStyle(fontWeight:FontWeight.bold,fontSize:17)),
-      const Text('Cadastros e escalas ficam neste aparelho. Não há sincronização em nuvem. A desinstalação pode apagar os dados.'),
-      const SizedBox(height:8),SelectableText(dataPath??'Preparando pasta local…',style:const TextStyle(fontSize:11,color:Colors.blueGrey)),
+    Card(child: Padding(padding: const EdgeInsets.all(17), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Row(children: [
+        Container(width:40,height:40,decoration:BoxDecoration(color:const Color(0xFFE1F6F3),borderRadius:BorderRadius.circular(13)),child:const Icon(Icons.phonelink_lock_rounded,color:Color(0xFF008C83))),
+        const SizedBox(width:11),
+        const Expanded(child: Text('Seus dados, no seu aparelho',style:TextStyle(fontWeight:FontWeight.w900,fontSize:15,color:Color(0xFF192044)))),
+      ]),
+      const SizedBox(height:10),
+      const Text('Cadastros e escalas ficam armazenados localmente. Não há sincronização em nuvem. A desinstalação pode apagar os dados.',style:TextStyle(fontSize:12,color:Color(0xFF737993),height:1.5)),
+      const SizedBox(height:10),
+      Container(width:double.infinity,padding:const EdgeInsets.all(11),decoration:BoxDecoration(color:const Color(0xFFF5F6FC),borderRadius:BorderRadius.circular(12)),child:SelectableText(dataPath??'Preparando pasta local…',style:const TextStyle(fontSize:10,color:Color(0xFF737993)))),
     ]))),
-    const Card(child:Padding(padding:EdgeInsets.all(16),child:Text('A meta semanal é configurável por funcionário. O sistema não substitui a conferência de convenções coletivas, intervalos legais, descanso entre jornadas, domingos, feriados ou regras específicas da categoria.'))),
+    Card(child: Padding(padding: const EdgeInsets.all(17), child: Row(crossAxisAlignment:CrossAxisAlignment.start, children: [
+      const Icon(Icons.info_outline_rounded,color:Color(0xFFFFA62B),size:21), const SizedBox(width:10),
+      const Expanded(child: Text('A meta semanal é configurável por funcionário. O aplicativo é uma ferramenta de organização e não substitui a conferência de convenções coletivas, intervalos legais, descanso entre jornadas, domingos, feriados ou regras específicas da categoria.',style:TextStyle(fontSize:11,color:Color(0xFF737993),height:1.5))),
+    ]))),
+    const Center(child: Padding(padding:EdgeInsets.only(top:8),child:Text('SCALE 5X2 SMART  ·  VERSÃO MOBILE',style:TextStyle(fontSize:9,letterSpacing:1.1,fontWeight:FontWeight.w800,color:Color(0xFFA2A6B8))))),
   ]);
 }
