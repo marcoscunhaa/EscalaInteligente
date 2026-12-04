@@ -307,6 +307,17 @@ class _HomePageState extends State<HomePage> {
     ]),
   );
 
+  String roleEmoji(String role) {
+    final value=role.toLowerCase();
+    if(value.contains('gerent')||value.contains('supervisor'))return '👑';
+    if(value.contains('caix'))return '💳';
+    if(value.contains('vend'))return '🛍️';
+    if(value.contains('estoq')||value.contains('almox'))return '📦';
+    if(value.contains('atend'))return '🤝';
+    if(value.contains('segur'))return '🛡️';
+    return '👤';
+  }
+
   Widget _tag(String text, Color bg, Color fg) => Container(
     padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
     decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(9)),
@@ -336,7 +347,7 @@ class _HomePageState extends State<HomePage> {
       ...employees.map((e) {
         final name=e['name'] as String;
         return Card(child: Padding(padding: const EdgeInsets.all(14), child: Row(children: [
-          Container(width: 48, height: 48, decoration: BoxDecoration(gradient: const LinearGradient(colors: [Color(0xFF6557E8), Color(0xFF00A6A6)]), borderRadius: BorderRadius.circular(16)), child: Center(child: Text(name.isEmpty?'?':name.substring(0,1).toUpperCase(), style: const TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.w900)))),
+          Container(width: 48, height: 48, decoration: BoxDecoration(gradient: const LinearGradient(colors: [Color(0xFF6557E8), Color(0xFF00A6A6)]), borderRadius: BorderRadius.circular(16)), child: Center(child: Text(roleEmoji(e['role'] as String), style: const TextStyle(fontSize: 22)))),
           const SizedBox(width: 12),
           Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text(name, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: Color(0xFF192044))),
@@ -417,7 +428,7 @@ class _HomePageState extends State<HomePage> {
       final extension=shift['end_extension'] as int;
       return Card(child:Padding(padding:const EdgeInsets.all(15),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
         Row(children:[
-          Container(width:46,height:46,decoration:BoxDecoration(gradient:const LinearGradient(colors:[Color(0xFF6557E8),Color(0xFF00A6A6)]),borderRadius:BorderRadius.circular(15)),child:Center(child:Text((e['name'] as String).trim().isEmpty?'👤':(e['name'] as String).trim().substring(0,1).toUpperCase(),style:const TextStyle(color:Colors.white,fontSize:19,fontWeight:FontWeight.w900)))),
+          Container(width:46,height:46,decoration:BoxDecoration(gradient:const LinearGradient(colors:[Color(0xFF6557E8),Color(0xFF00A6A6)]),borderRadius:BorderRadius.circular(15)),child:Center(child:Text(roleEmoji(e['role'] as String),style:const TextStyle(fontSize:22)))),
           const SizedBox(width:11),
           Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
             Text(e['name'] as String,style:const TextStyle(fontWeight:FontWeight.w900,color:Color(0xFF192044),fontSize:15)),
