@@ -540,7 +540,7 @@ class _HomePageState extends State<HomePage> {
     ]))),
     Card(child: Padding(padding: const EdgeInsets.all(17), child: Row(crossAxisAlignment:CrossAxisAlignment.start, children: [
       const Icon(Icons.info_outline_rounded,color:Color(0xFFFFA62B),size:21), const SizedBox(width:10),
-      const Expanded(child: Text('A meta semanal é configurável por funcionário. O aplicativo é uma ferramenta de organização e não substitui a conferência de convenções coletivas, intervalos legais, descanso entre jornadas, domingos, feriados ou regras específicas da categoria.',style:TextStyle(fontSize:11,color:Color(0xFF737993),height:1.5))),
+      const Expanded(child: Text('A carga horária de 40h ou 42h é aplicada igualmente a toda a equipe. O aplicativo é uma ferramenta de organização e não substitui a conferência de convenções coletivas, intervalos legais, descanso entre jornadas, domingos, feriados ou regras específicas da categoria.',style:TextStyle(fontSize:11,color:Color(0xFF737993),height:1.5))),
     ]))),
     const Center(child: Padding(padding:EdgeInsets.only(top:8),child:Text('JORNADA 5X2  ·  VERSÃO MOBILE',style:TextStyle(fontSize:9,letterSpacing:1.1,fontWeight:FontWeight.w800,color:Color(0xFFA2A6B8))))),
   ]);
