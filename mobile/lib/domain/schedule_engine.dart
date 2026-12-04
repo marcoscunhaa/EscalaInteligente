@@ -151,6 +151,22 @@ class ScheduleEngine {
           warnings.add('${e['name']}: jornada ajustada para $target h/semana (${daily ~/ 60}h${(daily % 60).toString().padLeft(2, '0')} por dia).');
         }
       }
+
+      // Final safeguard: never commit a generated week that violates the configured
+      // minimum staffing level, including when an employee had no valid combination.
+      for (final entry in teamSizes.entries) {
+        for (final dayIndex in openDays) {
+          final date = iso(monday.add(Duration(days: dayIndex)));
+          final result = await tx.rawQuery(
+            'SELECT COUNT(*) AS staff_count FROM assignments a INNER JOIN employees e ON e.id=a.employee_id WHERE e.active=1 AND e.store=? AND a.work_date=? AND a.worked=1',
+            [entry.key, date],
+          );
+          final working = (result.first['staff_count'] as num).toInt();
+          if (working < minStaffPerDay) {
+            throw StateError('Não foi possível manter o mínimo de $minStaffPerDay funcionário(s) na loja ${entry.key} em $date. Ajuste a escala ou a quantidade mínima.');
+          }
+        }
+      }
     });
     return warnings;
   }
