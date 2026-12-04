@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'package:pdf/pdf.dart' as pdf;
 import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
 import 'data/local_database.dart';
@@ -164,7 +165,7 @@ class _HomePageState extends State<HomePage> {
       pw.Header(level:0,child:pw.Text('ESCALA SEMANAL')),
       pw.Text(iso(week.first)+' a '+iso(week.last)),
       pw.SizedBox(height:16),
-      pw.Table.fromTextArray(data:rows,headerDecoration:const pw.BoxDecoration(color:pw.PdfColor(0.12,0.22,0.34)),headerStyle:pw.TextStyle(color:pw.PdfColors.white,fontWeight:pw.FontWeight.bold),cellStyle:const pw.TextStyle(fontSize:8)),
+      pw.Table.fromTextArray(data:rows,headerDecoration:pw.BoxDecoration(color:pdf.PdfColor(0.12,0.22,0.34)),headerStyle:pw.TextStyle(color:pdf.PdfColors.white,fontWeight:pw.FontWeight.bold),cellStyle:const pw.TextStyle(fontSize:8)),
       pw.SizedBox(height:12),
       pw.Text('Documento gerado pelo Escala Inteligente. Confira as regras aplicáveis antes de publicar.'),
     ]));
@@ -197,7 +198,7 @@ class _HomePageState extends State<HomePage> {
     const SizedBox(height:8),Text(employees.length.toString()+' funcionário(s) ativo(s)'),
     const SizedBox(height:12),
     if(employees.isEmpty)const Text('Sua equipe aparecerá aqui. Cadastre o primeiro funcionário.'),
-    ...employees.map((e)=>Card(child:ListTile(isThreeLine:true,leading:CircleAvatar(child:Text((e['name'] as String).substring(0,1).toUpperCase())),title:Text(e['name'] as String,style:const TextStyle(fontWeight:FontWeight.bold)),subtitle:Text((e['role'] as String)+' · '+(e['store'] as String)+'\\n'+(e['shift1_start'] as String)+'–'+(e['shift1_end'] as String)+' · Meta '+(e['target_hours'] as num).toStringAsFixed(0)+'h/sem'),trailing:PopupMenuButton<String>(onSelected:(v)async{if(v=='edit'){await employeeForm(e);}else{final db=await LocalDatabase.instance.database;await db.update('employees',{'active':0},where:'id=?',whereArgs:[e['id']]);await refresh();}},itemBuilder:(_)=>const[PopupMenuItem(value:'edit',child:Text('Editar')),PopupMenuItem(value:'delete',child:Text('Excluir'))])))),
+    ...employees.map((e)=>Card(child:ListTile(isThreeLine:true,leading:CircleAvatar(child:Text((e['name'] as String).substring(0,1).toUpperCase())),title:Text(e['name'] as String,style:const TextStyle(fontWeight:FontWeight.bold)),subtitle:Text((e['role'] as String)+' · '+(e['store'] as String)+'\n'+(e['shift1_start'] as String)+'–'+(e['shift1_end'] as String)+' · Meta '+(e['target_hours'] as num).toStringAsFixed(0)+'h/sem'),trailing:PopupMenuButton<String>(onSelected:(v)async{if(v=='edit'){await employeeForm(e);}else{final db=await LocalDatabase.instance.database;await db.update('employees',{'active':0},where:'id=?',whereArgs:[e['id']]);await refresh();}},itemBuilder:(_)=>const[PopupMenuItem(value:'edit',child:Text('Editar')),PopupMenuItem(value:'delete',child:Text('Excluir'))])))),
   ]));
 
   Widget schedulePage()=>ListView(padding:const EdgeInsets.all(16),children:[
