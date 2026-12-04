@@ -172,9 +172,11 @@ class _HomePageState extends State<HomePage> {
       shape:RoundedRectangleBorder(borderRadius:BorderRadius.circular(24)),
       title:const Row(children:[Icon(Icons.swap_horiz_rounded,color:Color(0xFF5145CD)),SizedBox(width:9),Text('Registrar troca')]),
       content:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,children:[
-        DropdownButtonFormField<int>(value:a,decoration:const InputDecoration(labelText:'Funcionário que cede a folga'),items:employees.map((e)=>DropdownMenuItem(value:e['id'] as int,child:Text(e['name'] as String))).toList(),onChanged:(v)=>setDialog(()=>a=v!)),
+        const Text('Escolha duas pessoas da mesma loja. Uma deve estar escalada para trabalhar e a outra de folga.',style:TextStyle(fontSize:12,color:Color(0xFF737993),height:1.4)),
+        const SizedBox(height:10),
+        DropdownButtonFormField<int>(value:a,decoration:const InputDecoration(labelText:'Funcionário A'),items:employees.map((e)=>DropdownMenuItem(value:e['id'] as int,child:Text(e['name'] as String))).toList(),onChanged:(v)=>setDialog(()=>a=v!)),
         const SizedBox(height:8),
-        DropdownButtonFormField<int>(value:b,decoration:const InputDecoration(labelText:'Funcionário que assume o dia'),items:employees.map((e)=>DropdownMenuItem(value:e['id'] as int,child:Text(e['name'] as String))).toList(),onChanged:(v)=>setDialog(()=>b=v!)),
+        DropdownButtonFormField<int>(value:b,decoration:const InputDecoration(labelText:'Funcionário B'),items:employees.map((e)=>DropdownMenuItem(value:e['id'] as int,child:Text(e['name'] as String))).toList(),onChanged:(v)=>setDialog(()=>b=v!)),
         const SizedBox(height:8),
         DropdownButtonFormField<int>(value:day,decoration:const InputDecoration(labelText:'Data da troca'),items:List.generate(7,(i)=>DropdownMenuItem(value:i,child:Text(dayNames[i]+' · '+dateLabel(week[i])))),onChanged:(v)=>setDialog(()=>day=v!)),
         const SizedBox(height:12),
