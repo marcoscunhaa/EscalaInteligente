@@ -35,10 +35,22 @@ class ScheduleEngine {
     } else if (delta > 0) {
       endExtension = delta;
       effectiveEnd1 = _clock(_minutes(end1) + endExtension);
-    } else if (delta < 0 && start2 != null && end2 != null) {
-      effectiveEnd2 = _clock(_minutes(end2) + delta);
     } else if (delta < 0) {
-      effectiveEnd1 = _clock(_minutes(end1) + delta);
+      var reduction = -delta;
+      if (start2 != null && end2 != null && second > 0) {
+        final reduceSecond = reduction < second ? reduction : second;
+        final remainingSecond = second - reduceSecond;
+        if (remainingSecond > 0) {
+          effectiveEnd2 = _clock(_minutes(end2) - reduceSecond);
+        } else {
+          effectiveStart2 = null;
+          effectiveEnd2 = null;
+        }
+        reduction -= reduceSecond;
+      }
+      if (reduction > 0) {
+        effectiveEnd1 = _clock(_minutes(end1) - reduction);
+      }
     }
     return {
       'start1': start1, 'end1': effectiveEnd1, 'start2': effectiveStart2, 'end2': effectiveEnd2,
