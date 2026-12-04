@@ -366,63 +366,87 @@ class _HomePageState extends State<HomePage> {
 
   Widget schedulePage()=>ListView(padding: const EdgeInsets.fromLTRB(18, 8, 18, 24), children: [
     _heading('Sua escala', 'Planeje a semana com clareza e equilíbrio.'),
-    Container(padding: const EdgeInsets.all(17), decoration: BoxDecoration(
+    Container(padding: const EdgeInsets.all(18), decoration: BoxDecoration(
       gradient: const LinearGradient(colors: [Color(0xFF5145CD), Color(0xFF7668EA), Color(0xFF00A6A6)], begin: Alignment.topLeft, end: Alignment.bottomRight),
-      borderRadius: BorderRadius.circular(24), boxShadow: const [BoxShadow(color: Color(0x245B4BDB), blurRadius: 18, offset: Offset(0, 8))]),
+      borderRadius: BorderRadius.circular(25), boxShadow: const [BoxShadow(color: Color(0x245B4BDB), blurRadius: 18, offset: Offset(0, 8))]),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Row(children: [const Icon(Icons.date_range_rounded, color: Colors.white70, size: 18), const SizedBox(width: 7),
-          const Text('VISÃO SEMANAL', style: TextStyle(color: Colors.white70, fontSize: 10, letterSpacing: 1.2, fontWeight: FontWeight.w800)),
-          const Spacer(), Container(padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5), decoration: BoxDecoration(color: Colors.white.withOpacity(.17), borderRadius: BorderRadius.circular(20)), child: const Text('5×2', style: TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.w900)))]),
-        const SizedBox(height: 12),
-        Row(children: [
-          IconButton.filledTonal(style: IconButton.styleFrom(backgroundColor: Colors.white.withOpacity(.16), foregroundColor: Colors.white), onPressed:()=>setState(()=>selectedDate=selectedDate.subtract(const Duration(days:7))), icon: const Icon(Icons.chevron_left_rounded)),
-          Expanded(child: Column(children: [
-            Text(iso(week.first)+' — '+iso(week.last), style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.w900)),
-            Text(week.first.year.toString(), style: const TextStyle(color: Colors.white70, fontSize: 11)),
+        Row(children:[const Icon(Icons.calendar_month_rounded,color:Colors.white70,size:18),const SizedBox(width:8),
+          const Text('VISÃO SEMANAL',style:TextStyle(color:Colors.white70,fontSize:10,letterSpacing:1.3,fontWeight:FontWeight.w800)),
+          const Spacer(),Container(padding:const EdgeInsets.symmetric(horizontal:10,vertical:6),decoration:BoxDecoration(color:Colors.white.withOpacity(.17),borderRadius:BorderRadius.circular(20)),child:const Text('5 × 2',style:TextStyle(color:Colors.white,fontSize:11,fontWeight:FontWeight.w900)))]),
+        const SizedBox(height:14),
+        Row(children:[
+          IconButton.filledTonal(style:IconButton.styleFrom(backgroundColor:Colors.white.withOpacity(.16),foregroundColor:Colors.white),onPressed:()=>setState(()=>selectedDate=selectedDate.subtract(const Duration(days:7))),icon:const Icon(Icons.chevron_left_rounded)),
+          Expanded(child:Column(children:[
+            Text(dateLabel(week.first)+'  —  '+dateLabel(week.last),style:const TextStyle(color:Colors.white,fontSize:16,fontWeight:FontWeight.w900,letterSpacing:.2),textAlign:TextAlign.center),
+            const SizedBox(height:3),
+            Text('SEMANA DE ${dateLabel(week.first)}',style:const TextStyle(color:Colors.white70,fontSize:9,letterSpacing:1.1,fontWeight:FontWeight.w700)),
           ])),
-          IconButton.filledTonal(style: IconButton.styleFrom(backgroundColor: Colors.white.withOpacity(.16), foregroundColor: Colors.white), onPressed:()=>setState(()=>selectedDate=selectedDate.add(const Duration(days:7))), icon: const Icon(Icons.chevron_right_rounded)),
+          IconButton.filledTonal(style:IconButton.styleFrom(backgroundColor:Colors.white.withOpacity(.16),foregroundColor:Colors.white),onPressed:()=>setState(()=>selectedDate=selectedDate.add(const Duration(days:7))),icon:const Icon(Icons.chevron_right_rounded)),
         ]),
-        const SizedBox(height: 10),
-        SizedBox(width: double.infinity, child: FilledButton.icon(style: FilledButton.styleFrom(backgroundColor: Colors.white, foregroundColor: const Color(0xFF5145CD)), onPressed: generate, icon: const Icon(Icons.auto_awesome_rounded), label: const Text('Gerar escala 5×2'))),
+        const SizedBox(height:12),
+        SizedBox(width:double.infinity,child:FilledButton.icon(style:FilledButton.styleFrom(backgroundColor:Colors.white,foregroundColor:const Color(0xFF5145CD)),onPressed:generate,icon:const Icon(Icons.auto_awesome_rounded),label:const Text('Gerar escala inteligente'))),
       ]),
     ),
-    const SizedBox(height: 12),
-    Row(children: [
-      Expanded(child: OutlinedButton.icon(onPressed:swap, icon: const Icon(Icons.swap_horiz_rounded), label: const Text('Trocar folga'))),
-      const SizedBox(width: 10),
-      Expanded(child: OutlinedButton.icon(onPressed:exportPdf, icon: const Icon(Icons.picture_as_pdf_rounded), label: const Text('Exportar PDF'))),
+    const SizedBox(height:12),
+    Row(children:[
+      Expanded(child:OutlinedButton.icon(onPressed:swap,icon:const Icon(Icons.swap_horiz_rounded),label:const Text('Trocar folga'))),
+      const SizedBox(width:9),
+      Expanded(child:OutlinedButton.icon(onPressed:exportPdf,icon:const Icon(Icons.picture_as_pdf_rounded),label:const Text('Exportar PDF'))),
     ]),
-    const SizedBox(height: 20),
-    Row(children: [const Expanded(child: Text('Distribuição da equipe', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w900, color: Color(0xFF192044)))), _tag(employees.length.toString()+' pessoas', const Color(0xFFEDEBFF), const Color(0xFF5145CD))]),
-    const SizedBox(height: 10),
+    Align(alignment:Alignment.centerRight,child:TextButton.icon(onPressed:showSwapHistory,icon:const Icon(Icons.history_rounded,size:18),label:const Text('Histórico de trocas'))),
+    const SizedBox(height:8),
+    Row(children:[const Expanded(child:Text('Distribuição da equipe',style:TextStyle(fontSize:18,fontWeight:FontWeight.w900,color:Color(0xFF192044)))),_tag('${employees.length} pessoas',const Color(0xFFEDEBFF),const Color(0xFF5145CD))]),
+    const SizedBox(height:4),
+    const Text('Horários calculados para a meta semanal selecionada.',style:TextStyle(fontSize:11,color:Color(0xFF8589A2))),
+    const SizedBox(height:12),
     if(employees.isEmpty) const Text('Cadastre funcionários na aba Equipe para visualizar a escala.'),
     ...employees.map((e) {
-      final days=week.map((d)=>assignments.where((a)=>a['employee_id']==e['id']&&a['work_date']==iso(d)).map((a)=>a['worked']).firstOrNull).toList();
+      final days=week.map((d){
+        final found=assignments.where((a)=>a['employee_id']==e['id']&&a['work_date']==iso(d)).toList();
+        return found.isEmpty?null:found.first['worked'] as int?;
+      }).toList();
       final count=days.where((v)=>v==1).length;
-      return Card(child: Padding(padding: const EdgeInsets.fromLTRB(13,14,13,13), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Row(children: [
-          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(e['name'] as String, style: const TextStyle(fontWeight: FontWeight.w800, color: Color(0xFF192044), fontSize: 14)),
-            const SizedBox(height: 2), Text(e['store'] as String, style: const TextStyle(color: Color(0xFF8589A2), fontSize: 11)),
+      final shift=ScheduleEngine.effectiveShift(e);
+      final firstTime='${shift['start1']} – ${shift['end1']}';
+      final secondTime=shift['start2']==null?'': '${shift['start2']} – ${shift['end2']}';
+      final target=shift['target_hours'] as int;
+      final delta=shift['adjustment_minutes'] as int;
+      final lunch=shift['lunch_reduction'] as int;
+      final extension=shift['end_extension'] as int;
+      return Card(child:Padding(padding:const EdgeInsets.all(15),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+        Row(children:[
+          Container(width:46,height:46,decoration:BoxDecoration(gradient:const LinearGradient(colors:[Color(0xFF6557E8),Color(0xFF00A6A6)]),borderRadius:BorderRadius.circular(15)),child:Center(child:Text((e['name'] as String).trim().isEmpty?'👤':(e['name'] as String).trim().substring(0,1).toUpperCase(),style:const TextStyle(color:Colors.white,fontSize:19,fontWeight:FontWeight.w900)))),
+          const SizedBox(width:11),
+          Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+            Text(e['name'] as String,style:const TextStyle(fontWeight:FontWeight.w900,color:Color(0xFF192044),fontSize:15)),
+            const SizedBox(height:3),
+            Row(children:[const Icon(Icons.work_outline_rounded,size:12,color:Color(0xFF8589A2)),const SizedBox(width:4),Expanded(child:Text(e['role'] as String,style:const TextStyle(color:Color(0xFF737993),fontSize:11))),]),
+            const SizedBox(height:2),
+            Row(children:[const Icon(Icons.storefront_outlined,size:12,color:Color(0xFF8589A2)),const SizedBox(width:4),Text(e['store'] as String,style:const TextStyle(color:Color(0xFF8589A2),fontSize:10))]),
           ])),
-          _tag(count.toString()+'/5 dias', count==5?const Color(0xFFE3F7F0):const Color(0xFFFFF2DF), count==5?const Color(0xFF008C68):const Color(0xFFB87513)),
+          _tag('$count/5 dias',count==5?const Color(0xFFE3F7F0):const Color(0xFFFFF2DF),count==5?const Color(0xFF008C68):const Color(0xFFB87513)),
         ]),
-        const SizedBox(height: 13),
-        Row(children: List.generate(7,(i)=>Expanded(child: Padding(padding: const EdgeInsets.symmetric(horizontal: 2), child: Column(children: [
-          Text(dayNames[i], style: const TextStyle(fontSize: 9, fontWeight: FontWeight.w700, color: Color(0xFF8589A2))),
-          const SizedBox(height: 6),
-          Container(height: 42, decoration: BoxDecoration(
-            color: days[i]==1?const Color(0xFFE4E1FF):days[i]==0?const Color(0xFFE1F6F3):const Color(0xFFF0F1F7),
-            borderRadius: BorderRadius.circular(11), border: Border.all(color: days[i]==1?const Color(0xFFD5D0FF):days[i]==0?const Color(0xFFC8EBE5):const Color(0xFFE8EAF2))),
-            child: Center(child: Icon(days[i]==1?Icons.work_rounded:days[i]==0?Icons.coffee_rounded:Icons.remove_rounded, size: 17, color: days[i]==1?const Color(0xFF5145CD):days[i]==0?const Color(0xFF008C83):const Color(0xFFB4B8C8)))),
+        const SizedBox(height:14),
+        Container(padding:const EdgeInsets.all(12),decoration:BoxDecoration(color:const Color(0xFFF7F7FD),borderRadius:BorderRadius.circular(15)),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+          Row(children:[const Icon(Icons.schedule_rounded,size:16,color:Color(0xFF5145CD)),const SizedBox(width:6),const Text('JORNADA EFETIVA',style:TextStyle(fontSize:9,letterSpacing:1.05,fontWeight:FontWeight.w900,color:Color(0xFF737993))),const Spacer(),_tag('$target h / semana',const Color(0xFFEDEBFF),const Color(0xFF5145CD))]),
+          const SizedBox(height:9),
+          Row(children:[const Icon(Icons.wb_sunny_outlined,size:16,color:Color(0xFF5145CD)),const SizedBox(width:7),Text(firstTime,style:const TextStyle(fontSize:13,fontWeight:FontWeight.w800,color:Color(0xFF252B4A)))]),
+          if(secondTime.isNotEmpty)Padding(padding:const EdgeInsets.only(top:6),child:Row(children:[const Icon(Icons.restaurant_rounded,size:16,color:Color(0xFF00A6A6)),const SizedBox(width:7),Text(secondTime,style:const TextStyle(fontSize:13,fontWeight:FontWeight.w800,color:Color(0xFF252B4A)))])),
+          if(delta!=0)Padding(padding:const EdgeInsets.only(top:8),child:Text(
+            lunch>0?'✨ Intervalo reduzido em $lunch min para completar a meta.':extension>0?'✨ Saída estendida em $extension min para completar a meta.':'✓ Horário ajustado para fechar a carga semanal.',
+            style:const TextStyle(fontSize:10,color:Color(0xFF008C83),fontWeight:FontWeight.w700))),
+        ])),
+        const SizedBox(height:13),
+        Row(children:List.generate(7,(i)=>Expanded(child:Padding(padding:const EdgeInsets.symmetric(horizontal:2),child:Column(children:[
+          Text(dayNames[i],style:const TextStyle(fontSize:9,fontWeight:FontWeight.w800,color:Color(0xFF8589A2))),
+          const SizedBox(height:6),
+          Container(height:39,decoration:BoxDecoration(
+            color:days[i]==1?const Color(0xFFE4E1FF):days[i]==0?const Color(0xFFE1F6F3):const Color(0xFFF0F1F7),
+            borderRadius:BorderRadius.circular(11),border:Border.all(color:days[i]==1?const Color(0xFFD5D0FF):days[i]==0?const Color(0xFFC8EBE5):const Color(0xFFE8EAF2))),
+            child:Center(child:Icon(days[i]==1?Icons.check_rounded:days[i]==0?Icons.coffee_rounded:Icons.remove_rounded,size:17,color:days[i]==1?const Color(0xFF5145CD):days[i]==0?const Color(0xFF008C83):const Color(0xFFB4B8C8)))),
         ]))))),
-        const SizedBox(height: 10),
-        Row(children: [
-          Container(width:7,height:7,decoration:const BoxDecoration(color:Color(0xFF5145CD),shape:BoxShape.circle)),
-          const SizedBox(width:5),const Text('Trabalho',style:TextStyle(fontSize:10,color:Color(0xFF8589A2))),
-          const SizedBox(width:14),Container(width:7,height:7,decoration:const BoxDecoration(color:Color(0xFF00A6A6),shape:BoxShape.circle)),
-          const SizedBox(width:5),const Text('Folga',style:TextStyle(fontSize:10,color:Color(0xFF8589A2))),
-        ]),
+        const SizedBox(height:8),
+        Row(children:[Container(width:7,height:7,decoration:const BoxDecoration(color:Color(0xFF5145CD),shape:BoxShape.circle)),const SizedBox(width:5),const Text('Trabalho',style:TextStyle(fontSize:10,color:Color(0xFF8589A2))),const SizedBox(width:14),Container(width:7,height:7,decoration:const BoxDecoration(color:Color(0xFF00A6A6),shape:BoxShape.circle)),const SizedBox(width:5),const Text('Folga',style:TextStyle(fontSize:10,color:Color(0xFF8589A2)))]),
       ])));
     }),
   ]);
