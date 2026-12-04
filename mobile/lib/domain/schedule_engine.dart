@@ -20,7 +20,7 @@ class ScheduleEngine {
         final rotation=(index*2+monday.difference(DateTime(2024,1,1)).inDays~/7)%available.length;
         final rotated=[...available.skip(rotation),...available.take(rotation)];final work=rotated.take(5).toSet();
         final candidates=List.generate(7,(i)=>monday.add(Duration(days:i))).where((d)=>work.contains(d.weekday-1)).map(iso).toList();
-        final previous=await tx.query('assignments',columns:['work_date'],where:'employee_id=? AND worked=1 AND work_date < ?',whereArgs:[id,iso(monday)]);
+        final previous=await tx.query('assignments',columns:['work_date'],where:'employee_id=? AND worked=1 AND (work_date < ? OR work_date > ?)',whereArgs:[id,iso(monday),iso(monday.add(const Duration(days:6)))]);
         final prior=previous.map((r)=>r['work_date'] as String).toList();
         if(sixDayViolation([...prior,...candidates])!=null){warnings.add((e['name'] as String)+' não possui combinação segura nesta semana; escala anterior preservada.');continue;}
         await tx.delete('assignments',where:'employee_id=? AND work_date BETWEEN ? AND ?',whereArgs:[id,iso(monday),iso(monday.add(const Duration(days:6)))]);
