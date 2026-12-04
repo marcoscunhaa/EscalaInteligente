@@ -1,5 +1,5 @@
 name: escala_inteligente
-description: Aplicativo mobile para planejamento de jornadas 5x2.
+description: Jornada 5x2 — planejamento inteligente de equipes e jornadas.
 publish_to: none
 version: 1.0.0+1
 environment:
