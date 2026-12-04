@@ -8,21 +8,45 @@ class LocalDatabase {
   static final instance = LocalDatabase._();
   Database? _db;
   String? dataDirectory;
+
   Future<Database> get database async {
     if (_db != null) return _db!;
     final docs = await getApplicationDocumentsDirectory();
     final folder = Directory(p.join(docs.path, 'EscalaInteligente'));
     if (!await folder.exists()) await folder.create(recursive: true);
     dataDirectory = folder.path;
-    _db = await openDatabase(p.join(folder.path, 'escala.db'),
-      version: 1,
+    _db = await openDatabase(
+      p.join(folder.path, 'escala.db'),
+      version: 2,
       onConfigure: (db) async => db.execute('PRAGMA foreign_keys = ON'),
       onCreate: (db, version) async {
         await db.execute('CREATE TABLE employees(id INTEGER PRIMARY KEY AUTOINCREMENT,name TEXT NOT NULL,role TEXT NOT NULL,store TEXT NOT NULL,shift1_start TEXT NOT NULL,shift1_end TEXT NOT NULL,shift2_start TEXT,shift2_end TEXT,target_hours REAL NOT NULL DEFAULT 42,active INTEGER NOT NULL DEFAULT 1)');
         await db.execute('CREATE TABLE assignments(id INTEGER PRIMARY KEY AUTOINCREMENT,employee_id INTEGER NOT NULL,work_date TEXT NOT NULL,worked INTEGER NOT NULL CHECK(worked IN (0,1)),UNIQUE(employee_id,work_date),FOREIGN KEY(employee_id) REFERENCES employees(id))');
-        await db.execute('CREATE TABLE settings(id INTEGER PRIMARY KEY CHECK(id=1),open_days TEXT NOT NULL,target_hours REAL NOT NULL DEFAULT 42)');
-        await db.insert('settings', {'id':1,'open_days':'[0,1,2,3,4,5,6]','target_hours':42});
-      });
+        await db.execute('CREATE TABLE settings(id INTEGER PRIMARY KEY CHECK(id=1),open_days TEXT NOT NULL,target_hours REAL NOT NULL DEFAULT 42,priority_days TEXT NOT NULL DEFAULT \'[]\')');
+        await db.insert('settings', {'id':1,'open_days':'[0,1,2,3,4,5,6]','target_hours':42,'priority_days':'[]'});
+        await _createSwapHistory(db);
+      },
+      onUpgrade: (db, oldVersion, newVersion) async {
+        if (oldVersion < 2) {
+          await db.execute("ALTER TABLE settings ADD COLUMN priority_days TEXT NOT NULL DEFAULT '[]'");
+          await _createSwapHistory(db);
+        }
+      },
+    );
     return _db!;
+  }
+
+  static Future<void> _createSwapHistory(DatabaseExecutor db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS swap_logs(
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        employee_a_id INTEGER NOT NULL,
+        employee_b_id INTEGER NOT NULL,
+        work_date TEXT NOT NULL,
+        reason TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      )
+    ''');
+    await db.execute('CREATE INDEX IF NOT EXISTS idx_swap_logs_date ON swap_logs(work_date DESC)');
   }
 }
