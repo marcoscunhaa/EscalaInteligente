@@ -13,6 +13,15 @@ Aplicativo Flutter/Dart para Android e iOS, reconstruído a partir dos recursos 
 ## Pasta local
 Na primeira inicialização, o app cria a pasta privada `EscalaInteligente` dentro do diretório de documentos/dados do aplicativo e cria `escala.db`. Não há envio automático à nuvem. A desinstalação pode apagar os dados; faça backup antes de trocar de aparelho.
 
+## Gerar as pastas nativas Android/iOS
+O repositório contém o código Flutter e as dependências. Com o Flutter SDK instalado, gere os projetos nativos uma vez dentro da pasta `mobile`:
+
+```bash
+flutter create --platforms=android,ios .
+```
+
+Depois execute:
+
 ## Executar
 ```bash
 cd mobile
