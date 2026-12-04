@@ -73,10 +73,25 @@ class ScheduleEngine {
     return null;
   }
 
-  static Future<List<String>> generate(Database db, DateTime monday, Set<int> openDays, {Set<int> priorityDays = const {}}) async {
+  static bool respectsMinimumStaffing(Set<int> offDays, List<int> currentOffCounts, int maxOffPerDay, Set<int> openDays) {
+    return offDays.every((day) => !openDays.contains(day) || currentOffCounts[day] < maxOffPerDay);
+  }
+
+  static Future<List<String>> generate(Database db, DateTime monday, Set<int> openDays, {Set<int> priorityDays = const {}, int minStaffPerDay = 1}) async {
     if (openDays.length < 5) throw StateError('A loja precisa funcionar em pelo menos cinco dias.');
     final people = await db.query('employees', where: 'active=1', orderBy: 'store,name');
     if (people.isEmpty) throw StateError('Cadastre funcionários antes de gerar a escala.');
+    if (minStaffPerDay < 1) throw StateError('O mínimo de funcionários por dia deve ser pelo menos 1.');
+    final teamSizes = <String, int>{};
+    for (final person in people) {
+      final store = person['store'] as String;
+      teamSizes[store] = (teamSizes[store] ?? 0) + 1;
+    }
+    for (final entry in teamSizes.entries) {
+      if (entry.value < minStaffPerDay) {
+        throw StateError('A loja ' + entry.key + ' tem ' + entry.value.toString() + ' funcionário(s), mas o mínimo configurado é ' + minStaffPerDay.toString() + '. Ajuste a regra ou cadastre mais pessoas.');
+      }
+    }
     final warnings = <String>[];
     final weekIndex = monday.difference(DateTime(2024, 1, 1)).inDays ~/ 7;
 
@@ -87,6 +102,7 @@ class ScheduleEngine {
         final id = e['id'] as int;
         final store = e['store'] as String;
         final offCounts = offCountsByStore.putIfAbsent(store, () => List.filled(7, 0));
+        final maxOffPerDay = teamSizes[store]! - minStaffPerDay;
         final options = <Map<String, Object?>>[];
 
         final outside = await tx.query('assignments', columns: ['work_date'],
@@ -99,6 +115,7 @@ class ScheduleEngine {
             final off = {a, b};
             final work = List.generate(7, (i) => i).where((i) => !off.contains(i)).toSet();
             if (work.length != 5 || work.any((day) => !openDays.contains(day))) continue;
+            if (!respectsMinimumStaffing(off, offCounts, maxOffPerDay, openDays)) continue;
             final dates = List.generate(7, (i) => monday.add(Duration(days: i)))
               .where((d) => work.contains(d.weekday - 1)).map(iso).toList();
             if (sixDayViolation([...outsideDates, ...dates]) != null) continue;
