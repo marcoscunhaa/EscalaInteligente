@@ -24,4 +24,48 @@ void main() {
       expect(result, DateTime(2026,12,3));
     });
   });
+  group('ScheduleEngine.effectiveShift', () {
+    test('completa 42 horas reduzindo o intervalo de almoço quando possível', () {
+      final shift = ScheduleEngine.effectiveShift({
+        'shift1_start': '08:00',
+        'shift1_end': '12:00',
+        'shift2_start': '15:00',
+        'shift2_end': '19:00',
+        'target_hours': 42,
+      });
+      expect(shift['start2'], '14:36');
+      expect(shift['end2'], '19:00');
+      expect(shift['daily_minutes'], 504);
+      expect(shift['weekly_minutes'], 2520);
+      expect(shift['lunch_reduction'], 24);
+    });
+
+    test('mantém 40 horas quando a jornada-base já soma oito horas por dia', () {
+      final shift = ScheduleEngine.effectiveShift({
+        'shift1_start': '08:00',
+        'shift1_end': '12:00',
+        'shift2_start': '15:00',
+        'shift2_end': '19:00',
+        'target_hours': 40,
+      });
+      expect(shift['start2'], '15:00');
+      expect(shift['end2'], '19:00');
+      expect(shift['daily_minutes'], 480);
+      expect(shift['weekly_minutes'], 2400);
+      expect(shift['adjustment_minutes'], 0);
+    });
+
+    test('completa a meta estendendo a saída em turno contínuo', () {
+      final shift = ScheduleEngine.effectiveShift({
+        'shift1_start': '08:00',
+        'shift1_end': '16:00',
+        'shift2_start': null,
+        'shift2_end': null,
+        'target_hours': 42,
+      });
+      expect(shift['end1'], '16:24');
+      expect(shift['daily_minutes'], 504);
+    });
+  });
+
 }
