@@ -113,7 +113,8 @@ class _HomePageState extends State<HomePage> {
     final e1=TextEditingController(text:employee?['shift1_end'] as String? ?? '12:00');
     final s2=TextEditingController(text:employee?['shift2_start'] as String? ?? '15:00');
     final e2=TextEditingController(text:employee?['shift2_end'] as String? ?? '19:00');
-    int targetHours=(employee?['target_hours'] as num?)?.toInt() ?? 42;
+    final savedTarget=(employee?['target_hours'] as num?)?.toInt() ?? 42;
+    int targetHours=savedTarget==40?40:42;
     bool second=employee?['shift2_start']!=null;
     final form=GlobalKey<FormState>();
     await showModalBottomSheet<void>(context:context,isScrollControlled:true,showDragHandle:true,builder:(ctx)=>StatefulBuilder(builder:(ctx,refreshSheet)=>Padding(
@@ -133,7 +134,7 @@ class _HomePageState extends State<HomePage> {
           if(!form.currentState!.validate())return;
           int? mins(String s){final m=RegExp(r'^([01]\d|2[0-3]):([0-5]\d)$').firstMatch(s);return m==null?null:int.parse(m[1]!)*60+int.parse(m[2]!);}
           final a=mins(s1.text),b=mins(e1.text),c=second?mins(s2.text):0,d=second?mins(e2.text):0;
-          if(a==null||b==null||b<=a||(second&&(c==null||d==null||d<=c))){message('Confira os horários. Use HH:mm e saída posterior à entrada.');return;}
+          if(a==null||b==null||b<=a||(second&&(c==null||d==null||d<=c||c<b))){message('Confira os horários. Use HH:mm e saída posterior à entrada.');return;}
           final db=await LocalDatabase.instance.database;
           final values={'name':name.text.trim(),'role':role.text.trim(),'store':store.text.trim(),'shift1_start':s1.text,'shift1_end':e1.text,'shift2_start':second?s2.text:null,'shift2_end':second?e2.text:null,'target_hours':targetHours.toDouble()};
           if(employee==null){await db.insert('employees',values);}else{await db.update('employees',values,where:'id=?',whereArgs:[employee['id']]);}
@@ -234,21 +235,22 @@ class _HomePageState extends State<HomePage> {
   Future<void> exportPdf() async {
     if(assignments.isEmpty){message('Gere uma escala antes de exportar.');return;}
     final doc=pw.Document();
-    final rows=<List<String>>[['Funcionário','Loja',...dayNames,'Horas']];
+    final rows=<List<String>>[['Funcionário','Função','Loja','Horário',...dayNames,'Horas']];
     for(final e in employees){
       var hours=0.0;
       final cells=<String>[];
+      final shift=ScheduleEngine.effectiveShift(e);
+      final firstShift='${shift['start1']}-${shift['end1']}';
+      final secondShift=shift['start2']==null?'':' / ${shift['start2']}-${shift['end2']}';
+      final schedule=firstShift+secondShift;
       for(final d in week){
         final matches=assignments.where((a)=>a['employee_id']==e['id']&&a['work_date']==iso(d));
         final row=matches.isEmpty?null:matches.first;
         final worked=row?['worked']==1;
         cells.add(row==null?'—':worked?'Trabalho':'Folga');
-        if(worked){
-          int mins(Object? a,Object? b){if(a==null||b==null)return 0;int m(String s)=>int.parse(s.substring(0,2))*60+int.parse(s.substring(3,5));return m(b as String)-m(a as String);}
-          hours+=(mins(e['shift1_start'],e['shift1_end'])+mins(e['shift2_start'],e['shift2_end']))/60;
-        }
+        if(worked){hours+=(shift['daily_minutes'] as int)/60;}
       }
-      rows.add([e['name'] as String,e['store'] as String,...cells,hours.toStringAsFixed(1)+'h']);
+      rows.add([e['name'] as String,e['role'] as String,e['store'] as String,schedule,...cells,hours.toStringAsFixed(1)+'h']);
     }
     doc.addPage(pw.MultiPage(build:(ctx)=>[
       pw.Header(level:0,child:pw.Text('JORNADA 5X2 · ESCALA SEMANAL')),
@@ -256,7 +258,7 @@ class _HomePageState extends State<HomePage> {
       pw.SizedBox(height:16),
       pw.Table.fromTextArray(data:rows,headerDecoration:pw.BoxDecoration(color:pdf.PdfColor(0.12,0.22,0.34)),headerStyle:pw.TextStyle(color:pdf.PdfColors.white,fontWeight:pw.FontWeight.bold),cellStyle:const pw.TextStyle(fontSize:8)),
       pw.SizedBox(height:12),
-      pw.Text('Documento gerado pelo Jornada 5x2. Confira as regras aplicáveis antes de publicar.'),
+      pw.Text('Documento gerado pelo Jornada 5x2. Horários exibidos consideram a meta semanal selecionada. Confira as regras aplicáveis antes de publicar.'),
     ]));
     await Printing.layoutPdf(onLayout:(format)=>doc.save());
   }
