@@ -90,7 +90,7 @@ class _HomePageState extends State<HomePage> {
         const SizedBox(height:12),
         FilledButton(onPressed:()async{
           if(!form.currentState!.validate())return;
-          int? mins(String s){final m=RegExp(r'^([01]\\d|2[0-3]):([0-5]\\d)$').firstMatch(s);return m==null?null:int.parse(m[1]!)*60+int.parse(m[2]!);}
+          int? mins(String s){final m=RegExp(r'^([01]\d|2[0-3]):([0-5]\d)$').firstMatch(s);return m==null?null:int.parse(m[1]!)*60+int.parse(m[2]!);}
           final a=mins(s1.text),b=mins(e1.text),c=second?mins(s2.text):0,d=second?mins(e2.text):0;
           if(a==null||b==null||b<=a||(second&&(c==null||d==null||d<=c))){message('Confira os horários. Use HH:mm e saída posterior à entrada.');return;}
           final db=await LocalDatabase.instance.database;
