@@ -36,7 +36,7 @@ jobs:
         run: |
           flutter create --platforms=android --project-name=escala_inteligente /tmp/escala_android
           cp -R /tmp/escala_android/android mobile/android
-          sed -i 's/android:label="[^"]*"/android:label="Scale 5x2 Smart"/' mobile/android/app/src/main/AndroidManifest.xml
+          sed -i 's/android:label="[^"]*"/android:label="Jornada 5x2"/' mobile/android/app/src/main/AndroidManifest.xml
 
       - name: Install Flutter dependencies
         working-directory: mobile
@@ -53,7 +53,7 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: escala-inteligente-android-apk
+          name: jornada-5x2-android-apk
           path: mobile/build/app/outputs/flutter-apk/app-release.apk
           if-no-files-found: error
           retention-days: 14
