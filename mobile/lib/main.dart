@@ -251,20 +251,20 @@ class _HomePageState extends State<HomePage> {
       rows.add([e['name'] as String,e['store'] as String,...cells,hours.toStringAsFixed(1)+'h']);
     }
     doc.addPage(pw.MultiPage(build:(ctx)=>[
-      pw.Header(level:0,child:pw.Text('ESCALA SEMANAL')),
-      pw.Text(iso(week.first)+' a '+iso(week.last)),
+      pw.Header(level:0,child:pw.Text('JORNADA 5X2 · ESCALA SEMANAL')),
+      pw.Text(dateLabel(week.first)+' a '+dateLabel(week.last)),
       pw.SizedBox(height:16),
       pw.Table.fromTextArray(data:rows,headerDecoration:pw.BoxDecoration(color:pdf.PdfColor(0.12,0.22,0.34)),headerStyle:pw.TextStyle(color:pdf.PdfColors.white,fontWeight:pw.FontWeight.bold),cellStyle:const pw.TextStyle(fontSize:8)),
       pw.SizedBox(height:12),
-      pw.Text('Documento gerado pelo Escala Inteligente. Confira as regras aplicáveis antes de publicar.'),
+      pw.Text('Documento gerado pelo Jornada 5x2. Confira as regras aplicáveis antes de publicar.'),
     ]));
     await Printing.layoutPdf(onLayout:(format)=>doc.save());
   }
 
   Future<void> saveDays() async {
     final db=await LocalDatabase.instance.database;
-    await db.update('settings',{'open_days':jsonEncode(openDays.toList()..sort())},where:'id=1');
-    message('Dias de funcionamento salvos.');
+    await db.update('settings',{'open_days':jsonEncode(openDays.toList()..sort()),'priority_days':jsonEncode(priorityDays.toList()..sort())},where:'id=1');
+    message('Dias de funcionamento e prioridades salvos.');
   }
 
   @override
@@ -279,7 +279,7 @@ class _HomePageState extends State<HomePage> {
           child: const Icon(Icons.calendar_month_rounded, color: Colors.white, size: 24)),
         const SizedBox(width: 12),
         const Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-          Text('Scale 5x2 Smart', style: TextStyle(fontSize: 19, fontWeight: FontWeight.w900, letterSpacing: -0.5)),
+          Text('Jornada 5x2', style: TextStyle(fontSize: 19, fontWeight: FontWeight.w900, letterSpacing: -0.5)),
           SizedBox(height: 2),
           Text('GESTÃO INTELIGENTE DE JORNADAS', style: TextStyle(fontSize: 9, fontWeight: FontWeight.w700, letterSpacing: 1.05, color: Color(0xFF8589A2))),
         ]),
@@ -469,6 +469,25 @@ class _HomePageState extends State<HomePage> {
       const SizedBox(height:5),
       SizedBox(width:double.infinity,child:FilledButton(onPressed:openDays.length<5?null:saveDays,child:const Text('Salvar dias de funcionamento'))),
     ]))),
+    Card(child:Padding(padding:const EdgeInsets.all(17),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+      Row(children:[
+        Container(width:40,height:40,decoration:BoxDecoration(color:const Color(0xFFFFF2DF),borderRadius:BorderRadius.circular(13)),child:const Icon(Icons.trending_up_rounded,color:Color(0xFFB87513))),
+        const SizedBox(width:11),
+        const Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+          Text('Dias de maior demanda',style:TextStyle(fontWeight:FontWeight.w900,fontSize:15,color:Color(0xFF192044))),
+          Text('A escala tenta manter mais pessoas trabalhando nesses dias.',style:TextStyle(fontSize:11,color:Color(0xFF8589A2))),
+        ])),
+      ]),
+      const SizedBox(height:10),
+      ...List.generate(7,(i)=>CheckboxListTile(
+        contentPadding:EdgeInsets.zero,activeColor:const Color(0xFFB87513),
+        title:Text(['Segunda-feira','Terça-feira','Quarta-feira','Quinta-feira','Sexta-feira','Sábado','Domingo'][i],style:const TextStyle(fontSize:13,fontWeight:FontWeight.w600,color:Color(0xFF343957))),
+        subtitle:priorityDays.contains(i)?const Text('Dia prioritário — evitar folgas',style:TextStyle(fontSize:10,color:Color(0xFFB87513))):null,
+        value:priorityDays.contains(i),onChanged:(v)=>setState(()=>v==true?priorityDays.add(i):priorityDays.remove(i)),
+      )),
+      const SizedBox(height:5),
+      SizedBox(width:double.infinity,child:OutlinedButton.icon(onPressed:saveDays,icon:const Icon(Icons.save_rounded),label:const Text('Salvar prioridades'))),
+    ]))),
     Card(child: Padding(padding: const EdgeInsets.all(17), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       Row(children: [
         Container(width:40,height:40,decoration:BoxDecoration(color:const Color(0xFFE1F6F3),borderRadius:BorderRadius.circular(13)),child:const Icon(Icons.phonelink_lock_rounded,color:Color(0xFF008C83))),
@@ -484,6 +503,6 @@ class _HomePageState extends State<HomePage> {
       const Icon(Icons.info_outline_rounded,color:Color(0xFFFFA62B),size:21), const SizedBox(width:10),
       const Expanded(child: Text('A meta semanal é configurável por funcionário. O aplicativo é uma ferramenta de organização e não substitui a conferência de convenções coletivas, intervalos legais, descanso entre jornadas, domingos, feriados ou regras específicas da categoria.',style:TextStyle(fontSize:11,color:Color(0xFF737993),height:1.5))),
     ]))),
-    const Center(child: Padding(padding:EdgeInsets.only(top:8),child:Text('SCALE 5X2 SMART  ·  VERSÃO MOBILE',style:TextStyle(fontSize:9,letterSpacing:1.1,fontWeight:FontWeight.w800,color:Color(0xFFA2A6B8))))),
+    const Center(child: Padding(padding:EdgeInsets.only(top:8),child:Text('JORNADA 5X2  ·  VERSÃO MOBILE',style:TextStyle(fontSize:9,letterSpacing:1.1,fontWeight:FontWeight.w800,color:Color(0xFFA2A6B8))))),
   ]);
 }
