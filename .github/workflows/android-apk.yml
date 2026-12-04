@@ -36,6 +36,7 @@ jobs:
         run: |
           flutter create --platforms=android --project-name=escala_inteligente /tmp/escala_android
           cp -R /tmp/escala_android/android mobile/android
+          sed -i 's/android:label="[^"]*"/android:label="Scale 5x2 Smart"/' mobile/android/app/src/main/AndroidManifest.xml
 
       - name: Install Flutter dependencies
         working-directory: mobile
