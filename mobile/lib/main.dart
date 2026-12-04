@@ -15,7 +15,7 @@ class EscalaApp extends StatelessWidget {
   const EscalaApp({super.key});
   @override
   Widget build(BuildContext context) => MaterialApp(
-    title: 'Scale 5x2 Smart',
+    title: 'Jornada 5x2',
     debugShowCheckedModeBanner: false,
     theme: ThemeData(
       useMaterial3: true,
@@ -61,11 +61,14 @@ class _HomePageState extends State<HomePage> {
   List<Map<String,Object?>> employees = [];
   List<Map<String,Object?>> assignments = [];
   Set<int> openDays = {0,1,2,3,4,5,6};
+  Set<int> priorityDays = {};
+  List<Map<String,Object?>> swapLogs = [];
   String? dataPath;
   static const dayNames = ['Seg','Ter','Qua','Qui','Sex','Sáb','Dom'];
   DateTime get monday => ScheduleEngine.mondayOf(selectedDate);
   List<DateTime> get week => List.generate(7,(i)=>monday.add(Duration(days:i)));
   String iso(DateTime d)=>ScheduleEngine.iso(d);
+  String dateLabel(DateTime d)=>'${d.day.toString().padLeft(2,'0')}.${d.month.toString().padLeft(2,'0')}.${d.year}';
 
   @override
   void initState(){super.initState();loadData();}
@@ -80,9 +83,17 @@ class _HomePageState extends State<HomePage> {
       employees=people;
       assignments=rows;
       openDays=(jsonDecode(settings.first['open_days'] as String) as List).cast<int>().toSet();
+      priorityDays=(jsonDecode(settings.first['priority_days'] as String) as List).cast<int>().toSet();
       dataPath=LocalDatabase.instance.dataDirectory;
       loading=false;
     });
+    await loadSwapLogs();
+  }
+
+  Future<void> loadSwapLogs() async {
+    final db=await LocalDatabase.instance.database;
+    final rows=await db.rawQuery('SELECT s.*, a.name AS employee_a_name, b.name AS employee_b_name FROM swap_logs s LEFT JOIN employees a ON a.id=s.employee_a_id LEFT JOIN employees b ON b.id=s.employee_b_id ORDER BY s.created_at DESC');
+    if(mounted)setState(()=>swapLogs=rows);
   }
 
   void message(String value)=>ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(value)));
@@ -91,6 +102,7 @@ class _HomePageState extends State<HomePage> {
     final people=await db.query('employees',where:'active=1',orderBy:'store,name');
     final rows=await db.query('assignments');
     if(mounted)setState(() { employees=people; assignments=rows; });
+    await loadSwapLogs();
   }
 
   Future<void> employeeForm([Map<String,Object?>? employee]) async {
@@ -101,7 +113,7 @@ class _HomePageState extends State<HomePage> {
     final e1=TextEditingController(text:employee?['shift1_end'] as String? ?? '12:00');
     final s2=TextEditingController(text:employee?['shift2_start'] as String? ?? '15:00');
     final e2=TextEditingController(text:employee?['shift2_end'] as String? ?? '19:00');
-    final target=TextEditingController(text:(employee?['target_hours'] ?? 42).toString());
+    int targetHours=(employee?['target_hours'] as num?)?.toInt() ?? 42;
     bool second=employee?['shift2_start']!=null;
     final form=GlobalKey<FormState>();
     await showModalBottomSheet<void>(context:context,isScrollControlled:true,showDragHandle:true,builder:(ctx)=>StatefulBuilder(builder:(ctx,refreshSheet)=>Padding(
@@ -113,7 +125,9 @@ class _HomePageState extends State<HomePage> {
         Row(children:[Expanded(child:field(s1,'Entrada 1')),const SizedBox(width:8),Expanded(child:field(e1,'Saída 1'))]),
         SwitchListTile(contentPadding:EdgeInsets.zero,title:const Text('Possui segundo período?'),value:second,onChanged:(v)=>refreshSheet(()=>second=v)),
         if(second)Row(children:[Expanded(child:field(s2,'Entrada 2')),const SizedBox(width:8),Expanded(child:field(e2,'Saída 2'))]),
-        field(target,'Meta semanal (horas)',number:true),
+        const Text('Meta semanal',style:TextStyle(fontWeight:FontWeight.w700,color:Color(0xFF343957))),
+        const SizedBox(height:7),
+        DropdownButtonFormField<int>(value:targetHours,decoration:const InputDecoration(prefixIcon:Icon(Icons.timelapse_rounded),labelText:'Carga horária semanal'),items:const [DropdownMenuItem(value:40,child:Text('40 horas por semana')),DropdownMenuItem(value:42,child:Text('42 horas por semana'))],onChanged:(v)=>refreshSheet(()=>targetHours=v??42)),
         const SizedBox(height:12),
         FilledButton(onPressed:()async{
           if(!form.currentState!.validate())return;
@@ -121,7 +135,7 @@ class _HomePageState extends State<HomePage> {
           final a=mins(s1.text),b=mins(e1.text),c=second?mins(s2.text):0,d=second?mins(e2.text):0;
           if(a==null||b==null||b<=a||(second&&(c==null||d==null||d<=c))){message('Confira os horários. Use HH:mm e saída posterior à entrada.');return;}
           final db=await LocalDatabase.instance.database;
-          final values={'name':name.text.trim(),'role':role.text.trim(),'store':store.text.trim(),'shift1_start':s1.text,'shift1_end':e1.text,'shift2_start':second?s2.text:null,'shift2_end':second?e2.text:null,'target_hours':double.parse(target.text)};
+          final values={'name':name.text.trim(),'role':role.text.trim(),'store':store.text.trim(),'shift1_start':s1.text,'shift1_end':e1.text,'shift2_start':second?s2.text:null,'shift2_end':second?e2.text:null,'target_hours':targetHours.toDouble()};
           if(employee==null){await db.insert('employees',values);}else{await db.update('employees',values,where:'id=?',whereArgs:[employee['id']]);}
           if(ctx.mounted)Navigator.pop(ctx);
           await refresh();
@@ -143,7 +157,7 @@ class _HomePageState extends State<HomePage> {
   Future<void> generate() async {
     try{
       final db=await LocalDatabase.instance.database;
-      final warnings=await ScheduleEngine.generate(db,monday,openDays);
+      final warnings=await ScheduleEngine.generate(db,monday,openDays,priorityDays:priorityDays);
       await refresh();
       message(warnings.isEmpty?'Escala 5×2 gerada.':warnings.join(' | '));
     }catch(e){message(e.toString());}
