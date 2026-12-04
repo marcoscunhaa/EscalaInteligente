@@ -63,7 +63,7 @@ class _HomePageState extends State<HomePage> {
     final db=await LocalDatabase.instance.database;
     final people=await db.query('employees',where:'active=1',orderBy:'store,name');
     final rows=await db.query('assignments');
-    if(mounted)setState(()=>{employees=people,assignments=rows});
+    if(mounted)setState(() { employees=people; assignments=rows; });
   }
 
   Future<void> employeeForm([Map<String,Object?>? employee]) async {
