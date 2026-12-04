@@ -15,7 +15,7 @@ class EscalaApp extends StatelessWidget {
   const EscalaApp({super.key});
   @override
   Widget build(BuildContext context) => MaterialApp(
-    title: 'Escala Inteligente',
+    title: 'Scale 5x2 Smart',
     debugShowCheckedModeBanner: false,
     theme: ThemeData(
       useMaterial3: true,
