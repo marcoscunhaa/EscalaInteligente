@@ -63,6 +63,7 @@ class _HomePageState extends State<HomePage> {
   Set<int> openDays = {0,1,2,3,4,5,6};
   Set<int> priorityDays = {};
   int targetHours = 42;
+  int minStaffPerDay = 1;
   List<Map<String,Object?>> swapLogs = [];
   String? dataPath;
   static const dayNames = ['Seg','Ter','Qua','Qui','Sex','Sáb','Dom'];
@@ -86,6 +87,7 @@ class _HomePageState extends State<HomePage> {
       employees=people;
       assignments=rows;
       targetHours=selectedTarget;
+      minStaffPerDay=(settings.first['min_staff_per_day'] as num?)?.toInt() ?? 1;
       openDays=(jsonDecode(settings.first['open_days'] as String) as List).cast<int>().toSet();
       priorityDays=(jsonDecode(settings.first['priority_days'] as String) as List).cast<int>().toSet();
       dataPath=LocalDatabase.instance.dataDirectory;
@@ -107,7 +109,8 @@ class _HomePageState extends State<HomePage> {
     final selectedTarget=(settings.first['target_hours'] as num).toInt()==40?40:42;
     final people=await db.query('employees',where:'active=1',orderBy:'store,name');
     final rows=await db.query('assignments');
-    if(mounted)setState(() { employees=people; assignments=rows; targetHours=selectedTarget; });
+    final minStaff=(settings.first['min_staff_per_day'] as num?)?.toInt() ?? 1;
+    if(mounted)setState(() { employees=people; assignments=rows; targetHours=selectedTarget; minStaffPerDay=minStaff; });
     await loadSwapLogs();
   }
 
@@ -160,7 +163,7 @@ class _HomePageState extends State<HomePage> {
   Future<void> generate() async {
     try{
       final db=await LocalDatabase.instance.database;
-      final warnings=await ScheduleEngine.generate(db,monday,openDays,priorityDays:priorityDays);
+      final warnings=await ScheduleEngine.generate(db,monday,openDays,priorityDays:priorityDays,minStaffPerDay:minStaffPerDay);
       await refresh();
       message(warnings.isEmpty?'Escala 5×2 gerada.':warnings.join(' | '));
     }catch(e){message(e.toString());}
@@ -269,7 +272,7 @@ class _HomePageState extends State<HomePage> {
 
   Future<void> saveDays() async {
     final db=await LocalDatabase.instance.database;
-    await db.update('settings',{'open_days':jsonEncode(openDays.toList()..sort()),'priority_days':jsonEncode(priorityDays.toList()..sort()),'target_hours':targetHours.toDouble()},where:'id=1');
+    await db.update('settings',{'open_days':jsonEncode(openDays.toList()..sort()),'priority_days':jsonEncode(priorityDays.toList()..sort()),'target_hours':targetHours.toDouble(),'min_staff_per_day':minStaffPerDay},where:'id=1');
     await db.update('employees',{'target_hours':targetHours.toDouble()});
     await refresh();
     message('Preferências da escala salvas para toda a equipe.');
@@ -507,6 +510,27 @@ class _HomePageState extends State<HomePage> {
         value:openDays.contains(i),onChanged:(v)=>setState(()=>v==true?openDays.add(i):openDays.remove(i)))),
       const SizedBox(height:5),
       SizedBox(width:double.infinity,child:FilledButton(onPressed:openDays.length<5?null:saveDays,child:const Text('Salvar dias de funcionamento'))),
+    ]))),
+    Card(child:Padding(padding:const EdgeInsets.all(17),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+      Row(children:[
+        Container(width:40,height:40,decoration:BoxDecoration(color:const Color(0xFFE1F6F3),borderRadius:BorderRadius.circular(13)),child:const Icon(Icons.groups_2_rounded,color:Color(0xFF008C83))),
+        const SizedBox(width:11),
+        const Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+          Text('Equipe mínima por dia',style:TextStyle(fontWeight:FontWeight.w900,fontSize:15,color:Color(0xFF192044))),
+          Text('Quantidade mínima de pessoas trabalhando em cada loja nos dias abertos.',style:TextStyle(fontSize:11,color:Color(0xFF8589A2))),
+        ])),
+      ]),
+      const SizedBox(height:12),
+      DropdownButtonFormField<int>(
+        value:minStaffPerDay,
+        decoration:const InputDecoration(labelText:'Funcionários que devem estar trabalhando'),
+        items:List.generate(20,(i)=>i+1).map((n)=>DropdownMenuItem(value:n,child:Text('$n ${n==1?'funcionário':'funcionários'}'))).toList(),
+        onChanged:(v)=>setState(()=>minStaffPerDay=v??1),
+      ),
+      const SizedBox(height:8),
+      Text('Exemplo: com 3 pessoas na loja e mínimo de 2, apenas 1 poderá folgar por dia. Se alguma loja tiver menos pessoas que o mínimo, a geração será bloqueada.',style:const TextStyle(fontSize:11,color:Color(0xFF737993),height:1.45)),
+      const SizedBox(height:8),
+      SizedBox(width:double.infinity,child:OutlinedButton.icon(onPressed:saveDays,icon:const Icon(Icons.save_rounded),label:const Text('Salvar equipe mínima'))),
     ]))),
     Card(child:Padding(padding:const EdgeInsets.all(17),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
       Row(children:[
