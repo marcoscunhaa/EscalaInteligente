@@ -590,21 +590,23 @@ class _HomePageState extends State<HomePage> {
                 }
                 final db = await LocalDatabase.instance.database;
                 final result = await ScheduleEngine.swap(db, a, b, period[day]);
-                if (result != null) {
+                if (result.error != null) {
                   if (ctx.mounted) Navigator.pop(ctx);
-                  message(result);
+                  message(result.error!);
                   return;
                 }
+                final comp = result.compDate!;
                 await db.insert('swap_logs', {
                   'employee_a_id': a,
                   'employee_b_id': b,
                   'work_date': iso(period[day]),
-                  'reason': reason.text.trim(),
+                  'reason':
+                      '${reason.text.trim()} (compensação em ${dateLabel(DateTime.parse(comp))})',
                   'created_at': DateTime.now().toIso8601String(),
                 });
                 if (ctx.mounted) Navigator.pop(ctx);
                 await refresh();
-                message('Troca validada e registrada no histórico.');
+                message('Troca registrada. Compensação em ${dateLabel(DateTime.parse(comp))}.');
               },
               icon: const Icon(Icons.verified_rounded, size: 19),
               label: const Text('Validar e registrar'),

@@ -347,38 +347,96 @@ class ScheduleEngine {
     return warnings;
   }
 
-  static Future<String?> swap(Database db, int a, int b, DateTime date) async {
-    if (a == b) return 'Selecione duas pessoas diferentes.';
+  /// Troca de folga: quem trabalha em [date] passa a folgar e quem folgava passa a
+  /// trabalhar. Para ninguém ficar sem as 2 folgas da semana, o app escolhe um dia de
+  /// compensação em que a troca se inverte (preferindo a mesma semana; se não houver,
+  /// uma semana vizinha, com 4 a 6 dias de trabalho). Nunca permite 6 dias seguidos.
+  /// Retorna o erro (se houver) e a data de compensação usada.
+  static Future<({String? error, String? compDate})> swap(Database db, int a, int b, DateTime date) async {
+    if (a == b) return (error: 'Selecione duas pessoas diferentes.', compDate: null);
     return db.transaction((tx) async {
       final people = await tx.query('employees', where: 'id IN (?,?)', whereArgs: [a, b]);
-      if (people.length != 2) return 'Funcionário não encontrado.';
-      if (people[0]['store'] != people[1]['store']) return 'A troca só pode ocorrer entre pessoas da mesma loja.';
-      final day = iso(date);
-      final rows = await tx.query('assignments', where: 'employee_id IN (?,?) AND work_date=?', whereArgs: [a, b, day]);
-      if (rows.length != 2) return 'Gere a escala do mês antes da troca.';
-      final wa = rows.firstWhere((r) => r['employee_id'] == a)['worked'] as int;
-      final wb = rows.firstWhere((r) => r['employee_id'] == b)['worked'] as int;
-      if (wa == wb) return 'Um funcionário precisa trabalhar e o outro estar de folga.';
-      await tx.update('assignments', {'worked': wb}, where: 'employee_id=? AND work_date=?', whereArgs: [a, day]);
-      await tx.update('assignments', {'worked': wa}, where: 'employee_id=? AND work_date=?', whereArgs: [b, day]);
-
-      for (final id in [a, b]) {
-        final monday = mondayOf(date), sunday = monday.add(const Duration(days: 6));
-        final week = await tx.query('assignments', columns: ['work_date'],
-          where: 'employee_id=? AND work_date BETWEEN ? AND ? AND worked=1', whereArgs: [id, iso(monday), iso(sunday)]);
-        final all = await tx.query('assignments', columns: ['work_date'],
-          where: 'employee_id=? AND worked=1', whereArgs: [id]);
-        final stored = await tx.query('assignments', columns: ['work_date'],
-          where: 'employee_id=? AND work_date BETWEEN ? AND ?', whereArgs: [id, iso(monday), iso(sunday)]);
-        // Semana completa: exatamente 5 dias; semana parcial (fim do mês): no máximo 5.
-        final weekBroken = stored.length >= 7 ? week.length != 5 : week.length > 5;
-        if (weekBroken || sixDayViolation(all.map((r) => r['work_date'] as String).toList()) != null) {
-          await tx.update('assignments', {'worked': wa}, where: 'employee_id=? AND work_date=?', whereArgs: [a, day]);
-          await tx.update('assignments', {'worked': wb}, where: 'employee_id=? AND work_date=?', whereArgs: [b, day]);
-          return 'Troca bloqueada: quebraria o 5×2 ou criaria seis dias consecutivos.';
-        }
+      if (people.length != 2) return (error: 'Funcionário não encontrado.', compDate: null);
+      if (people[0]['store'] != people[1]['store']) {
+        return (error: 'A troca só pode ocorrer entre pessoas da mesma loja.', compDate: null);
       }
-      return null;
+      final day = iso(date);
+      final settings = await tx.query('settings', where: 'id=1');
+      final openDays = (jsonDecode(settings.first['open_days'] as String) as List).cast<int>().toSet();
+
+      Future<Map<String, int>> load(int id) async {
+        final rows = await tx.query('assignments', where: 'employee_id=?', whereArgs: [id]);
+        return {for (final r in rows) r['work_date'] as String: r['worked'] as int};
+      }
+
+      final sa = await load(a), sb = await load(b);
+      if (!sa.containsKey(day) || !sb.containsKey(day)) {
+        return (error: 'Gere a escala do mês antes da troca.', compDate: null);
+      }
+      if (sa[day] == sb[day]) {
+        return (error: 'Um funcionário precisa trabalhar e o outro estar de folga.', compDate: null);
+      }
+      // giver trabalha em [day] e passa a folgar; taker folga e passa a trabalhar.
+      final giverId = sa[day] == 1 ? a : b;
+      final giver = giverId == a ? sa : sb;
+      final taker = giverId == a ? sb : sa;
+      final takerId = giverId == a ? b : a;
+
+      int weekCount(Map<String, int> m, DateTime monday) {
+        var c = 0;
+        for (var i = 0; i < 7; i++) { if (m[iso(monday.add(Duration(days: i)))] == 1) c++; }
+        return c;
+      }
+      bool weekFull(Map<String, int> m, DateTime monday) =>
+          List.generate(7, (i) => m.containsKey(iso(monday.add(Duration(days: i))))).every((v) => v);
+
+      bool valid(Map<String, int> m, Set<DateTime> mondays, bool sameWeek) {
+        if (sixDayViolation([for (final e in m.entries) if (e.value == 1) e.key]) != null) return false;
+        if (sameWeek) return true;
+        for (final monday in mondays) {
+          if (!weekFull(m, monday)) continue;
+          final c = weekCount(m, monday);
+          if (c < 4 || c > 6) return false;
+        }
+        return true;
+      }
+
+      final baseMonday = mondayOf(date);
+      final candidates = <DateTime>[];
+      for (final key in giver.keys) {
+        final d = DateTime.parse(key);
+        if (key == day || giver[key] != 0 || taker[key] != 1) continue;
+        if (!openDays.contains(d.weekday - 1)) continue;
+        if (d.difference(date).inDays.abs() > 21) continue;
+        candidates.add(d);
+      }
+      int rank(DateTime d) =>
+          (mondayOf(d) == baseMonday ? 0 : 1000) + d.difference(date).inDays.abs();
+      candidates.sort((x, y) => rank(x).compareTo(rank(y)));
+
+      for (final d in candidates) {
+        final key = iso(d);
+        final sameWeek = mondayOf(d) == baseMonday;
+        final g = Map<String, int>.from(giver);
+        g[day] = 0;
+        g[key] = 1;
+        final t = Map<String, int>.from(taker);
+        t[day] = 1;
+        t[key] = 0;
+        final mondays = {baseMonday, mondayOf(d)};
+        if (!valid(g, mondays, sameWeek) || !valid(t, mondays, sameWeek)) continue;
+        for (final entry in [(giverId, {day: 0, key: 1}), (takerId, {day: 1, key: 0})]) {
+          for (final change in entry.$2.entries) {
+            await tx.update('assignments', {'worked': change.value},
+              where: 'employee_id=? AND work_date=?', whereArgs: [entry.$1, change.key]);
+          }
+        }
+        return (error: null, compDate: key);
+      }
+      return (
+        error: 'Troca bloqueada: não há um dia de compensação que mantenha as folgas semanais e evite seis dias seguidos.',
+        compDate: null,
+      );
     });
   }
 }
