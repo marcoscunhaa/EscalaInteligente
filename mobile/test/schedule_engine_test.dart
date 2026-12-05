@@ -91,4 +91,15 @@ void main() {
     });
   });
 
+  group('Período mensal', () {
+    test('14/12/2026 termina em 13/01/2027 (31 dias)', () {
+      final start = ScheduleEngine.defaultPlanStart;
+      expect(start.weekday, DateTime.monday);
+      expect(ScheduleEngine.iso(ScheduleEngine.periodEnd(start)), '2027-01-13');
+      final days = ScheduleEngine.periodDays(start);
+      expect(days.length, 31);
+      expect(ScheduleEngine.iso(days.first), '2026-12-14');
+      expect(ScheduleEngine.iso(days.last), '2027-01-13');
+    });
+  });
 }

@@ -6,7 +6,7 @@ Aplicativo Flutter/Dart para Android e iOS, reconstruído a partir dos recursos 
 - Cadastro, edição e exclusão lógica de funcionários.
 - Função, loja, um ou dois períodos de horário e meta semanal individual.
 - Configuração dos dias de funcionamento.
-- Geração semanal 5×2 com rodízio de folgas.
+- Geração mensal 5×2 com rodízio de folgas: 1 mês a partir de 14/12/2026 (14/12 a 13/01), data de início ajustável na aba Escala. Ao tocar em um funcionário abre o calendário completo do mês.
 - Trocas entre funcionários da mesma loja, com validação de cinco dias e seis dias consecutivos.
 - SQLite local com inicialização automática.
 
@@ -20,7 +20,7 @@ O visual segue uma linha corporativa: azul-marinho e azul royal, verde-água par
 - `ProfileAvatar` (em `ui_kit.dart`): avatar de perfil circular com iniciais, gradiente exclusivo por pessoa e selo da função, usado nas abas Equipe e Escala.
 
 ## Relatório PDF para a diretoria
-`lib/reports/executive_report.dart` gera o PDF A4 paisagem exportado na aba Escala:
+`lib/reports/executive_report.dart` gera o PDF A4 paisagem exportado na aba Escala (o app pergunta qual semana do mês exportar):
 - **Página 1 (resumo executivo):** indicadores (equipe, lojas, meta, cobertura média, horas planejadas, pontos de atenção), gráfico de cobertura diária, resumo por loja e pontos de atenção (dias abaixo da equipe mínima, folgas em dias de maior demanda, colaboradores fora do 5x2).
 - **Páginas seguintes (detalhamento):** matriz por loja com a jornada diária, a situação de cada dia, dias e horas de cada colaborador, mais as trocas registradas na semana.
 - A montagem dos dados (`ReportData.build`) é separada do desenho do PDF e coberta por `test/executive_report_test.dart`.

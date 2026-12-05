@@ -34,7 +34,7 @@ class HomePage extends StatefulWidget {
 class _HomePageState extends State<HomePage> {
   int tab = 0;
   bool loading = true;
-  DateTime selectedDate = DateTime.now();
+  DateTime planStart = ScheduleEngine.defaultPlanStart;
   List<Map<String, Object?>> employees = [];
   List<Map<String, Object?>> assignments = [];
   Set<int> openDays = {0, 1, 2, 3, 4, 5, 6};
@@ -50,9 +50,9 @@ class _HomePageState extends State<HomePage> {
     'jul', 'ago', 'set', 'out', 'nov', 'dez',
   ];
 
-  DateTime get monday => ScheduleEngine.mondayOf(selectedDate);
-  List<DateTime> get week =>
-      List.generate(7, (i) => monday.add(Duration(days: i)));
+  /// Todos os dias do mês de planejamento (ex.: 14/12/2026 a 13/01/2027).
+  List<DateTime> get period => ScheduleEngine.periodDays(planStart);
+  DateTime get monday => ScheduleEngine.mondayOf(planStart);
   String iso(DateTime d) => ScheduleEngine.iso(d);
   String dateLabel(DateTime d) =>
       '${d.day.toString().padLeft(2, '0')}.${d.month.toString().padLeft(2, '0')}.${d.year}';
@@ -132,10 +132,10 @@ class _HomePageState extends State<HomePage> {
   Future<void> generate() async {
     try {
       final db = await LocalDatabase.instance.database;
-      final warnings = await ScheduleEngine.generate(db, monday, openDays,
+      final warnings = await ScheduleEngine.generateMonth(db, planStart, openDays,
           priorityDays: priorityDays, minStaffPerDay: minStaffPerDay);
       await refresh();
-      message(warnings.isEmpty ? 'Escala 5×2 gerada.' : warnings.join(' | '));
+      message(warnings.isEmpty ? 'Escala 5×2 do mês gerada (${shortDate(period.first)} a ${shortDate(period.last)}).' : warnings.join(' | '));
     } catch (e) {
       message(e.toString());
     }
@@ -549,10 +549,11 @@ class _HomePageState extends State<HomePage> {
                 borderRadius: BorderRadius.circular(14),
                 decoration: const InputDecoration(labelText: 'Data da troca'),
                 items: List.generate(
-                    7,
+                    period.length,
                     (i) => DropdownMenuItem(
                         value: i,
-                        child: Text('${dayNames[i]} · ${dateLabel(week[i])}'))),
+                        child: Text(
+                            '${dayNames[period[i].weekday - 1]} · ${dateLabel(period[i])}'))),
                 onChanged: (v) => setDialog(() => day = v!),
               ),
               const SizedBox(height: 12),
@@ -585,7 +586,7 @@ class _HomePageState extends State<HomePage> {
                   return;
                 }
                 final db = await LocalDatabase.instance.database;
-                final result = await ScheduleEngine.swap(db, a, b, week[day]);
+                final result = await ScheduleEngine.swap(db, a, b, period[day]);
                 if (result != null) {
                   if (ctx.mounted) Navigator.pop(ctx);
                   message(result);
@@ -594,7 +595,7 @@ class _HomePageState extends State<HomePage> {
                 await db.insert('swap_logs', {
                   'employee_a_id': a,
                   'employee_b_id': b,
-                  'work_date': iso(week[day]),
+                  'work_date': iso(period[day]),
                   'reason': reason.text.trim(),
                   'created_at': DateTime.now().toIso8601String(),
                 });
@@ -750,6 +751,32 @@ class _HomePageState extends State<HomePage> {
       message('Gere uma escala antes de exportar.');
       return;
     }
+    final first = monday;
+    final weekCount = (period.last.difference(first).inDays ~/ 7) + 1;
+    final chosen = await showDialog<int>(
+      context: context,
+      builder: (ctx) => SimpleDialog(
+        backgroundColor: Colors.white,
+        surfaceTintColor: Colors.transparent,
+        title: const Text('Exportar relatório semanal'),
+        children: [
+          const Padding(
+            padding: EdgeInsets.fromLTRB(24, 0, 24, 8),
+            child: Text('Escolha a semana do mês para a diretoria.',
+                style: TextStyle(fontSize: 12.5, color: AppColors.muted)),
+          ),
+          for (var w = 0; w < weekCount; w++)
+            SimpleDialogOption(
+              onPressed: () => Navigator.pop(ctx, w),
+              child: Text(
+                  'Semana ${w + 1} · ${shortDate(first.add(Duration(days: 7 * w)))} a ${shortDate(first.add(Duration(days: 7 * w + 6)))}'),
+            ),
+        ],
+      ),
+    );
+    if (chosen == null) return;
+    final week =
+        List.generate(7, (i) => first.add(Duration(days: 7 * chosen + i)));
     try {
       await loadSwapLogs();
       final data = ReportData.build(
@@ -1005,7 +1032,10 @@ class _HomePageState extends State<HomePage> {
 
   Widget employeeCard(Map<String, Object?> e) {
     final hasSecond = e['shift2_start'] != null && e['shift2_end'] != null;
-    return SoftCard(
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: () => showEmployeeMonth(e),
+      child: SoftCard(
       padding: const EdgeInsets.fromLTRB(14, 14, 4, 14),
       margin: const EdgeInsets.only(bottom: 12),
       child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -1080,7 +1110,7 @@ class _HomePageState extends State<HomePage> {
           ],
         ),
       ]),
-    );
+    ));
   }
 
   // ---------------------------------------------------------------------------
@@ -1126,24 +1156,178 @@ class _HomePageState extends State<HomePage> {
         color: Colors.white.withValues(alpha: 0.16),
       );
 
-  Widget schedulePage() {
-    final days = week;
-    final todayIso = iso(DateTime.now());
-    final isThisWeek = days.any((d) => iso(d) == todayIso);
-
-    // Estado de cada funcionário em cada dia da semana exibida.
-    final statesByEmployee = <Object?, List<int?>>{};
-    var scheduled = 0;
-    for (final e in employees) {
-      final states = days.map((d) {
-        final found = assignments
-            .where((a) => a['employee_id'] == e['id'] && a['work_date'] == iso(d))
-            .toList();
-        return found.isEmpty ? null : found.first['worked'] as int?;
-      }).toList();
-      statesByEmployee[e['id']] = states;
-      if (states.any((v) => v != null)) scheduled++;
+  /// Estado (1 trabalho, 0 folga, null sem escala) de cada dia de [days].
+  List<int?> monthStates(int employeeId, List<DateTime> days) {
+    final byDate = <String, int>{};
+    for (final a in assignments) {
+      if (a['employee_id'] == employeeId) {
+        byDate[a['work_date'] as String] = a['worked'] as int;
+      }
     }
+    return days.map((d) => byDate[iso(d)]).toList();
+  }
+
+  Future<void> pickPlanStart() async {
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: planStart,
+      firstDate: DateTime(2024),
+      lastDate: DateTime(2035),
+      helpText: 'Início do plano mensal (ajustado para segunda-feira)',
+    );
+    if (picked == null) return;
+    setState(() => planStart = ScheduleEngine.mondayOf(picked));
+    message('Plano de ${shortDate(period.first)} a ${shortDate(period.last)}. Toque em Gerar escala do mês.');
+  }
+
+  /// Calendário completo do mês de um funcionário.
+  Future<void> showEmployeeMonth(Map<String, Object?> e) async {
+    final days = period;
+    final states = monthStates(e['id'] as int, days);
+    final byIso = {for (var i = 0; i < days.length; i++) iso(days[i]): states[i]};
+    final work = states.where((v) => v == 1).length;
+    final off = states.where((v) => v == 0).length;
+    final shift = ScheduleEngine.effectiveShift(e);
+    final hours = work * (shift['daily_minutes'] as int) / 60;
+    final todayIso = iso(DateTime.now());
+    final gridStart = ScheduleEngine.mondayOf(days.first);
+    final gridDays = days.last.difference(gridStart).inDays + 1;
+    final rows = (gridDays / 7).ceil();
+
+    Widget cell(DateTime d) {
+      final inPeriod = byIso.containsKey(iso(d));
+      if (!inPeriod) return const SizedBox(height: 54);
+      final st = byIso[iso(d)];
+      final isWork = st == 1, isOff = st == 0;
+      final bg = isWork ? AppColors.blue50 : isOff ? AppColors.teal50 : const Color(0xFFF5F7FB);
+      final bd = isWork ? AppColors.blue100 : isOff ? AppColors.teal100 : AppColors.line;
+      final fg = isWork ? AppColors.blue600 : isOff ? AppColors.teal600 : AppColors.faint;
+      final today = iso(d) == todayIso;
+      return Container(
+        height: 54,
+        margin: const EdgeInsets.all(2),
+        decoration: BoxDecoration(
+          color: bg,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: today ? AppColors.gold500 : bd, width: today ? 1.8 : 1),
+        ),
+        child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+          Text('${d.day}',
+              style: TextStyle(fontSize: 14, fontWeight: FontWeight.w800, color: fg)),
+          const SizedBox(height: 2),
+          Icon(isWork ? Icons.check_rounded : isOff ? Icons.coffee_rounded : Icons.remove_rounded,
+              size: 14, color: fg),
+        ]),
+      );
+    }
+
+    String monthTitle(DateTime d) => '${monthNames[d.month - 1]}/${d.year}';
+
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
+      builder: (ctx) => DraggableScrollableSheet(
+        expand: false,
+        initialChildSize: 0.9,
+        maxChildSize: 0.95,
+        builder: (ctx, controller) => ListView(
+          controller: controller,
+          padding: const EdgeInsets.fromLTRB(20, 14, 20, 28),
+          children: [
+            Center(
+              child: Container(
+                width: 42,
+                height: 4,
+                decoration: BoxDecoration(
+                    color: AppColors.line, borderRadius: BorderRadius.circular(4)),
+              ),
+            ),
+            const SizedBox(height: 18),
+            Row(children: [
+              ProfileAvatar(name: e['name'] as String, role: e['role'] as String, size: 56),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text(e['name'] as String,
+                      style: const TextStyle(
+                          fontSize: 19,
+                          fontWeight: FontWeight.w800,
+                          color: AppColors.ink,
+                          letterSpacing: -0.3)),
+                  const SizedBox(height: 3),
+                  Text('${e['role']} · ${e['store']}',
+                      style: const TextStyle(color: AppColors.muted, fontSize: 12.5)),
+                ]),
+              ),
+            ]),
+            const SizedBox(height: 16),
+            Wrap(spacing: 8, runSpacing: 8, children: [
+              StatusPill('${shortDate(days.first)} — ${shortDate(days.last)}',
+                  icon: Icons.date_range_rounded),
+              StatusPill('$work dias de trabalho',
+                  tone: Tone.success, icon: Icons.check_circle_outline_rounded),
+              StatusPill('$off folgas', icon: Icons.coffee_rounded),
+              StatusPill('${hours.toStringAsFixed(0)} h no mês', icon: Icons.schedule_rounded),
+              StatusPill('${shift['start1']}–${shift['end1']}'
+                  '${shift['start2'] == null ? '' : '  ${shift['start2']}–${shift['end2']}'}',
+                  icon: Icons.wb_sunny_outlined),
+            ]),
+            const SizedBox(height: 18),
+            if (!states.any((v) => v != null))
+              const Padding(
+                padding: EdgeInsets.only(bottom: 14),
+                child: Text('Ainda não há escala gerada para este mês. Use "Gerar escala do mês".',
+                    style: TextStyle(color: AppColors.muted, height: 1.4)),
+              ),
+            Row(
+              children: List.generate(
+                7,
+                (i) => Expanded(
+                  child: Center(
+                    child: Text(dayNames[i],
+                        style: const TextStyle(
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: 0.6,
+                            color: AppColors.muted)),
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(height: 6),
+            for (var r = 0; r < rows; r++) ...[
+              Row(
+                children: List.generate(7, (c) {
+                  final d = gridStart.add(Duration(days: r * 7 + c));
+                  return Expanded(child: cell(d));
+                }),
+              ),
+            ],
+            const SizedBox(height: 14),
+            Text(
+              '${monthTitle(days.first)} a ${monthTitle(days.last)}',
+              style: const TextStyle(fontSize: 11.5, color: AppColors.muted),
+            ),
+            const SizedBox(height: 10),
+            const Wrap(spacing: 16, runSpacing: 6, children: [
+              LegendDot(AppColors.blue600, 'Trabalho'),
+              LegendDot(AppColors.teal600, 'Folga'),
+              LegendDot(AppColors.faint, 'Sem escala'),
+            ]),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget schedulePage() {
+    final days = period;
+    final todayIso = iso(DateTime.now());
+    final scheduled =
+        employees.where((e) => monthStates(e['id'] as int, days).any((v) => v != null)).length;
 
     return ListView(
       padding: const EdgeInsets.fromLTRB(20, 4, 20, 28),
@@ -1151,7 +1335,7 @@ class _HomePageState extends State<HomePage> {
         const SectionHeader(
           eyebrow: 'ESCALA',
           title: 'Sua escala',
-          subtitle: 'Planeje a semana com clareza e equilíbrio.',
+          subtitle: 'Planeje o mês com clareza e equilíbrio.',
         ),
         HeroPanel(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -1160,7 +1344,7 @@ class _HomePageState extends State<HomePage> {
                   color: Colors.white.withValues(alpha: 0.7), size: 18),
               const SizedBox(width: 8),
               Text(
-                'VISÃO SEMANAL',
+                'PLANO MENSAL',
                 style: TextStyle(
                   color: Colors.white.withValues(alpha: 0.7),
                   fontSize: 10.5,
@@ -1189,44 +1373,37 @@ class _HomePageState extends State<HomePage> {
               ),
             ]),
             const SizedBox(height: 18),
-            Row(children: [
-              _heroNav(
-                Icons.chevron_left_rounded,
-                () => setState(() =>
-                    selectedDate = selectedDate.subtract(const Duration(days: 7))),
-              ),
-              Expanded(
-                child: Column(children: [
-                  Text(
-                    '${shortDate(days.first)} — ${shortDate(days.last)}',
-                    textAlign: TextAlign.center,
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 20,
-                      fontWeight: FontWeight.w800,
-                      letterSpacing: -0.3,
-                    ),
+            Center(
+              child: Column(children: [
+                Text(
+                  '${shortDate(days.first)} — ${shortDate(days.last)}',
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 22,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: -0.4,
                   ),
-                  const SizedBox(height: 4),
-                  Text(
-                    isThisWeek
-                        ? 'ESTA SEMANA · ${days.last.year}'
-                        : 'SEMANA · ${days.last.year}',
-                    style: TextStyle(
-                      color: Colors.white.withValues(alpha: 0.6),
-                      fontSize: 10,
-                      letterSpacing: 1.4,
-                      fontWeight: FontWeight.w700,
-                    ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  '${days.length} DIAS · ${days.first.year == days.last.year ? days.last.year : '${days.first.year}/${days.last.year}'}',
+                  style: TextStyle(
+                    color: Colors.white.withValues(alpha: 0.6),
+                    fontSize: 10,
+                    letterSpacing: 1.4,
+                    fontWeight: FontWeight.w700,
                   ),
-                ]),
-              ),
-              _heroNav(
-                Icons.chevron_right_rounded,
-                () => setState(() =>
-                    selectedDate = selectedDate.add(const Duration(days: 7))),
-              ),
-            ]),
+                ),
+                const SizedBox(height: 6),
+                TextButton.icon(
+                  style: TextButton.styleFrom(foregroundColor: Colors.white70),
+                  onPressed: pickPlanStart,
+                  icon: const Icon(Icons.edit_calendar_rounded, size: 17),
+                  label: const Text('Alterar data de início'),
+                ),
+              ]),
+            ),
             const SizedBox(height: 16),
             Container(
               padding: const EdgeInsets.symmetric(vertical: 14),
@@ -1253,7 +1430,7 @@ class _HomePageState extends State<HomePage> {
                 ),
                 onPressed: generate,
                 icon: const Icon(Icons.auto_awesome_rounded, size: 20),
-                label: const Text('Gerar escala inteligente'),
+                label: const Text('Gerar escala do mês'),
               ),
             ),
           ]),
@@ -1288,7 +1465,7 @@ class _HomePageState extends State<HomePage> {
         Row(children: [
           const Expanded(
             child: Text(
-              'Distribuição da equipe',
+              'Escala da equipe',
               style: TextStyle(
                 fontSize: 19,
                 fontWeight: FontWeight.w800,
@@ -1301,7 +1478,7 @@ class _HomePageState extends State<HomePage> {
         ]),
         const SizedBox(height: 4),
         const Text(
-          'Horários calculados para a meta semanal selecionada.',
+          'Toque em um funcionário para ver a escala completa do mês.',
           style: TextStyle(fontSize: 12, color: AppColors.muted),
         ),
         const SizedBox(height: 12),
@@ -1324,12 +1501,8 @@ class _HomePageState extends State<HomePage> {
               ),
             ]),
           ),
-        ...employees.map((e) => scheduleCard(
-              e,
-              days,
-              statesByEmployee[e['id']] ?? List<int?>.filled(7, null),
-              todayIso,
-            )),
+        ...employees.map((e) =>
+            scheduleCard(e, days, monthStates(e['id'] as int, days), todayIso)),
       ],
     );
   }
@@ -1341,6 +1514,8 @@ class _HomePageState extends State<HomePage> {
     String todayIso,
   ) {
     final count = states.where((v) => v == 1).length;
+    final offCount = states.where((v) => v == 0).length;
+    final hasPlan = states.any((v) => v != null);
     final shift = ScheduleEngine.effectiveShift(e);
     final firstTime = '${shift['start1']} – ${shift['end1']}';
     final secondTime =
@@ -1371,7 +1546,10 @@ class _HomePageState extends State<HomePage> {
           ]),
         );
 
-    return SoftCard(
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: () => showEmployeeMonth(e),
+      child: SoftCard(
       padding: const EdgeInsets.all(16),
       margin: const EdgeInsets.only(bottom: 14),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -1402,10 +1580,11 @@ class _HomePageState extends State<HomePage> {
           ),
           const SizedBox(width: 8),
           StatusPill(
-            '$count/5 dias',
-            tone: count == 5 ? Tone.success : Tone.warning,
-            icon: count == 5 ? Icons.check_circle_outline_rounded : Icons.info_outline_rounded,
+            hasPlan ? '$count trab. · $offCount folgas' : 'Sem escala',
+            tone: hasPlan ? Tone.success : Tone.warning,
+            icon: hasPlan ? Icons.check_circle_outline_rounded : Icons.info_outline_rounded,
           ),
+          const Icon(Icons.chevron_right_rounded, color: AppColors.muted),
         ]),
         const SizedBox(height: 14),
         Container(
@@ -1468,25 +1647,24 @@ class _HomePageState extends State<HomePage> {
               ),
           ]),
         ),
-        const SizedBox(height: 16),
-        Row(
-          children: List.generate(
-            7,
-            (i) => Expanded(
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 2),
-                child: DayCell(
-                  label: dayNames[i],
-                  day: days[i].day,
-                  state: states[i],
-                  isToday: iso(days[i]) == todayIso,
-                ),
+        const SizedBox(height: 12),
+        Row(children: [
+          const Icon(Icons.calendar_month_rounded,
+              size: 16, color: AppColors.blue600),
+          const SizedBox(width: 7),
+          const Expanded(
+            child: Text(
+              'Ver escala completa do mês',
+              style: TextStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w800,
+                color: AppColors.blue600,
               ),
             ),
           ),
-        ),
+        ]),
       ]),
-    );
+    ));
   }
 
   // ---------------------------------------------------------------------------
