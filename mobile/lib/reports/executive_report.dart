@@ -670,7 +670,7 @@ pw.Widget _coverageChart(ReportData d) {
   );
 }
 
-pw.Widget _legendDot(pdf.PdfColor color, String label) => pw.Row(children: [
+pw.Widget _legendDot(pdf.PdfColor color, String label) => pw.Row(mainAxisSize: pw.MainAxisSize.min, children: [
       pw.Container(
         width: 6,
         height: 6,
@@ -1066,11 +1066,8 @@ pw.Widget _storeTable(ReportData d, List<EmployeeRow> members) {
 
   return pw.Container(
     decoration: pw.BoxDecoration(
-      border: pw.Border(
-        left: pw.BorderSide(color: _C.line, width: 0.8),
-        right: pw.BorderSide(color: _C.line, width: 0.8),
-        bottom: pw.BorderSide(color: _C.line, width: 0.8),
-      ),
+      // A biblioteca de PDF só aceita cantos arredondados com borda uniforme.
+      border: pw.Border.all(color: _C.line, width: 0.8),
       borderRadius: pw.BorderRadius.only(
         bottomLeft: pw.Radius.circular(9),
         bottomRight: pw.Radius.circular(9),
