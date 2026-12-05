@@ -77,7 +77,49 @@ class ScheduleEngine {
     return offDays.every((day) => !openDays.contains(day) || currentOffCounts[day] < maxOffPerDay);
   }
 
+  /// Início padrão do planejamento mensal (segunda-feira, 14/12/2026).
+  static final DateTime defaultPlanStart = DateTime(2026, 12, 14);
+
+  /// Último dia do período mensal que começa em [start]
+  /// (ex.: 14/12/2026 -> 13/01/2027).
+  static DateTime periodEnd(DateTime start) =>
+      DateTime(start.year, start.month + 1, start.day - 1);
+
+  /// Todos os dias do período mensal que começa em [start].
+  static List<DateTime> periodDays(DateTime start) {
+    final end = periodEnd(start);
+    final total = end.difference(DateTime(start.year, start.month, start.day)).inDays + 1;
+    return List.generate(total, (i) => DateTime(start.year, start.month, start.day + i));
+  }
+
+  /// Gera a escala de 1 mês a partir de [start] (segunda-feira), semana a semana,
+  /// em uma única transação. A última semana pode ficar parcial: os dias além do
+  /// fim do período não são gravados, mas contam para a regra dos seis dias.
+  static Future<List<String>> generateMonth(Database db, DateTime start, Set<int> openDays, {Set<int> priorityDays = const {}, int minStaffPerDay = 1}) async {
+    final first = mondayOf(start);
+    final end = periodEnd(first);
+    final weeks = (end.difference(first).inDays ~/ 7) + 1;
+    final warnings = <String>{};
+    await db.transaction((tx) async {
+      await tx.delete('assignments', where: 'work_date BETWEEN ? AND ?',
+        whereArgs: [iso(first), iso(first.add(Duration(days: weeks * 7 - 1)))]);
+      for (var w = 0; w < weeks; w++) {
+        warnings.addAll(await _generateWeek(tx, first.add(Duration(days: 7 * w)), openDays,
+          priorityDays: priorityDays, minStaffPerDay: minStaffPerDay, lastDate: end));
+      }
+    });
+    return warnings.toList();
+  }
+
   static Future<List<String>> generate(Database db, DateTime monday, Set<int> openDays, {Set<int> priorityDays = const {}, int minStaffPerDay = 1}) async {
+    List<String> result = [];
+    await db.transaction((tx) async {
+      result = await _generateWeek(tx, monday, openDays, priorityDays: priorityDays, minStaffPerDay: minStaffPerDay);
+    });
+    return result;
+  }
+
+  static Future<List<String>> _generateWeek(DatabaseExecutor db, DateTime monday, Set<int> openDays, {Set<int> priorityDays = const {}, int minStaffPerDay = 1, DateTime? lastDate}) async {
     if (openDays.length < 5) throw StateError('A loja precisa funcionar em pelo menos cinco dias.');
     final people = await db.query('employees', where: 'active=1', orderBy: 'store,name');
     if (people.isEmpty) throw StateError('Cadastre funcionários antes de gerar a escala.');
@@ -95,7 +137,8 @@ class ScheduleEngine {
     final warnings = <String>[];
     final weekIndex = monday.difference(DateTime(2024, 1, 1)).inDays ~/ 7;
 
-    await db.transaction((tx) async {
+    {
+      final tx = db;
       final offCountsByStore = <String, List<int>>{};
       for (var index = 0; index < people.length; index++) {
         final e = people[index];
@@ -140,6 +183,7 @@ class ScheduleEngine {
           whereArgs: [id, iso(monday), iso(monday.add(const Duration(days: 6)))]);
         for (var i = 0; i < 7; i++) {
           final date = monday.add(Duration(days: i));
+          if (lastDate != null && date.isAfter(lastDate)) continue;
           await tx.insert('assignments', {'employee_id': id, 'work_date': iso(date), 'worked': dates.contains(iso(date)) ? 1 : 0},
             conflictAlgorithm: ConflictAlgorithm.replace);
         }
@@ -156,7 +200,9 @@ class ScheduleEngine {
       // minimum staffing level, including when an employee had no valid combination.
       for (final entry in teamSizes.entries) {
         for (final dayIndex in openDays) {
-          final date = iso(monday.add(Duration(days: dayIndex)));
+          final day = monday.add(Duration(days: dayIndex));
+          if (lastDate != null && day.isAfter(lastDate)) continue;
+          final date = iso(day);
           final result = await tx.rawQuery(
             'SELECT COUNT(*) AS staff_count FROM assignments a INNER JOIN employees e ON e.id=a.employee_id WHERE e.active=1 AND e.store=? AND a.work_date=? AND a.worked=1',
             [entry.key, date],
@@ -167,7 +213,7 @@ class ScheduleEngine {
           }
         }
       }
-    });
+    }
     return warnings;
   }
 
@@ -179,7 +225,7 @@ class ScheduleEngine {
       if (people[0]['store'] != people[1]['store']) return 'A troca só pode ocorrer entre pessoas da mesma loja.';
       final day = iso(date);
       final rows = await tx.query('assignments', where: 'employee_id IN (?,?) AND work_date=?', whereArgs: [a, b, day]);
-      if (rows.length != 2) return 'Gere a escala da semana antes da troca.';
+      if (rows.length != 2) return 'Gere a escala do mês antes da troca.';
       final wa = rows.firstWhere((r) => r['employee_id'] == a)['worked'] as int;
       final wb = rows.firstWhere((r) => r['employee_id'] == b)['worked'] as int;
       if (wa == wb) return 'Um funcionário precisa trabalhar e o outro estar de folga.';
@@ -192,7 +238,11 @@ class ScheduleEngine {
           where: 'employee_id=? AND work_date BETWEEN ? AND ? AND worked=1', whereArgs: [id, iso(monday), iso(sunday)]);
         final all = await tx.query('assignments', columns: ['work_date'],
           where: 'employee_id=? AND worked=1', whereArgs: [id]);
-        if (week.length != 5 || sixDayViolation(all.map((r) => r['work_date'] as String).toList()) != null) {
+        final stored = await tx.query('assignments', columns: ['work_date'],
+          where: 'employee_id=? AND work_date BETWEEN ? AND ?', whereArgs: [id, iso(monday), iso(sunday)]);
+        // Semana completa: exatamente 5 dias; semana parcial (fim do mês): no máximo 5.
+        final weekBroken = stored.length >= 7 ? week.length != 5 : week.length > 5;
+        if (weekBroken || sixDayViolation(all.map((r) => r['work_date'] as String).toList()) != null) {
           await tx.update('assignments', {'worked': wa}, where: 'employee_id=? AND work_date=?', whereArgs: [a, day]);
           await tx.update('assignments', {'worked': wb}, where: 'employee_id=? AND work_date=?', whereArgs: [b, day]);
           return 'Troca bloqueada: quebraria o 5×2 ou criaria seis dias consecutivos.';
