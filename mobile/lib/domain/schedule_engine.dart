@@ -119,68 +119,138 @@ class ScheduleEngine {
     return result;
   }
 
-  static Future<List<String>> _generateWeek(DatabaseExecutor db, DateTime monday, Set<int> openDays, {Set<int> priorityDays = const {}, int minStaffPerDay = 1, DateTime? lastDate}) async {
+  /// Maior sequência de dias consecutivos em [work] e a sequência que termina em [last].
+  static (int longest, int trailing) _runs(Set<DateTime> work, DateTime from, DateTime last) {
+    var run = 0, longest = 0;
+    for (var d = from; !d.isAfter(last); d = d.add(const Duration(days: 1))) {
+      if (work.contains(d)) { run++; if (run > longest) longest = run; } else { run = 0; }
+    }
+    return (longest, run);
+  }
+
+  /// Planeja uma semana (segunda a domingo) por loja, com busca (backtracking):
+  /// - cada pessoa folga 2 dias na semana, em quaisquer dias (não precisam ser seguidos);
+  /// - nenhum dia fica abaixo do mínimo de funcionários da loja;
+  /// - nunca mais de 6 dias de trabalho seguidos (inclusive na virada de semana);
+  /// - se for impossível dar 2 folgas a todos, a semana pode ter de 1 a 3 folgas
+  ///   (mínimo legal de 1 descanso semanal), compensadas na semana seguinte;
+  /// - a folga cai no domingo ao menos uma vez a cada 3 semanas (Lei 10.101/2000, art. 6º).
+  static Future<List<String>> _generateWeek(DatabaseExecutor tx, DateTime monday, Set<int> openDays, {Set<int> priorityDays = const {}, int minStaffPerDay = 1, DateTime? lastDate}) async {
     if (openDays.length < 5) throw StateError('A loja precisa funcionar em pelo menos cinco dias.');
-    final people = await db.query('employees', where: 'active=1', orderBy: 'store,name');
+    final people = await tx.query('employees', where: 'active=1', orderBy: 'store,name');
     if (people.isEmpty) throw StateError('Cadastre funcionários antes de gerar a escala.');
     if (minStaffPerDay < 1) throw StateError('O mínimo de funcionários por dia deve ser pelo menos 1.');
-    final teamSizes = <String, int>{};
+    final byStore = <String, List<Map<String, Object?>>>{};
     for (final person in people) {
-      final store = person['store'] as String;
-      teamSizes[store] = (teamSizes[store] ?? 0) + 1;
+      byStore.putIfAbsent(person['store'] as String, () => []).add(person);
     }
-    for (final entry in teamSizes.entries) {
-      if (entry.value < minStaffPerDay) {
-        throw StateError('A loja ' + entry.key + ' tem ' + entry.value.toString() + ' funcionário(s), mas o mínimo configurado é ' + minStaffPerDay.toString() + '. Ajuste a regra ou cadastre mais pessoas.');
+    for (final entry in byStore.entries) {
+      if (entry.value.length < minStaffPerDay) {
+        throw StateError('A loja ${entry.key} tem ${entry.value.length} funcionário(s), mas o mínimo configurado é $minStaffPerDay. Ajuste a regra ou cadastre mais pessoas.');
       }
     }
     final warnings = <String>[];
     final weekIndex = monday.difference(DateTime(2024, 1, 1)).inDays ~/ 7;
+    final sunday = monday.add(const Duration(days: 6));
+    final closed = {0, 1, 2, 3, 4, 5, 6}.difference(openDays);
+    final window = DateTime(monday.year, monday.month, monday.day - 10);
+    final windowEnd = DateTime(monday.year, monday.month, monday.day + 16);
+    final prevWeekStart = DateTime(monday.year, monday.month, monday.day - 7);
 
-    {
-      final tx = db;
-      final offCountsByStore = <String, List<int>>{};
-      for (var index = 0; index < people.length; index++) {
-        final e = people[index];
+    for (final entry in byStore.entries) {
+      final team = entry.value;
+      final n = team.length;
+      final maxOff = n - minStaffPerDay;
+
+      // Contexto de cada pessoa (dias vizinhos já gravados).
+      final neighbours = <List<DateTime>>[];
+      final needsSunday = <bool>[];
+      final prevOffs = <int>[];
+      for (final e in team) {
         final id = e['id'] as int;
-        final store = e['store'] as String;
-        final offCounts = offCountsByStore.putIfAbsent(store, () => List.filled(7, 0));
-        final maxOffPerDay = teamSizes[store]! - minStaffPerDay;
-        final options = <Map<String, Object?>>[];
+        final near = await tx.query('assignments', columns: ['work_date'],
+          where: 'employee_id=? AND worked=1 AND work_date BETWEEN ? AND ? AND (work_date < ? OR work_date > ?)',
+          whereArgs: [id, iso(window), iso(windowEnd), iso(monday), iso(sunday)]);
+        neighbours.add(near.map((r) => DateTime.parse(r['work_date'] as String)).toList());
+        final past = await tx.query('assignments', columns: ['work_date', 'worked'],
+          where: 'employee_id=? AND work_date BETWEEN ? AND ?',
+          whereArgs: [id, iso(DateTime(monday.year, monday.month, monday.day - 14)), iso(monday.subtract(const Duration(days: 1)))]);
+        needsSunday.add(!past.any((r) => r['worked'] == 0 && DateTime.parse(r['work_date'] as String).weekday == DateTime.sunday));
+        final lastWeek = past.where((r) => !DateTime.parse(r['work_date'] as String).isBefore(prevWeekStart)).toList();
+        prevOffs.add(lastWeek.length >= 7 ? lastWeek.where((r) => r['worked'] == 0).length : 2);
+      }
 
-        final outside = await tx.query('assignments', columns: ['work_date'],
-          where: 'employee_id=? AND worked=1 AND (work_date < ? OR work_date > ?)',
-          whereArgs: [id, iso(monday), iso(monday.add(const Duration(days: 6)))]);
-        final outsideDates = outside.map((r) => r['work_date'] as String).toList();
-
-        for (var a = 0; a < 7; a++) {
-          for (var b = a + 1; b < 7; b++) {
-            final off = {a, b};
-            final work = List.generate(7, (i) => i).where((i) => !off.contains(i)).toSet();
-            if (work.length != 5 || work.any((day) => !openDays.contains(day))) continue;
-            if (!respectsMinimumStaffing(off, offCounts, maxOffPerDay, openDays)) continue;
-            final dates = List.generate(7, (i) => monday.add(Duration(days: i)))
-              .where((d) => work.contains(d.weekday - 1)).map(iso).toList();
-            if (sixDayViolation([...outsideDates, ...dates]) != null) continue;
-            final priorityPenalty = off.where(priorityDays.contains).length * 100000;
-            final fairnessPenalty = off.fold<int>(0, (sum, day) => sum + offCounts[day] * 1000);
-            final rotation = (a + b + index + weekIndex.abs()) % 7;
-            options.add({'off': off, 'dates': dates, 'score': priorityPenalty + fairnessPenalty + rotation});
+      List<List<Map<String, Object?>>> buildCandidates(Set<int> sizes) {
+        return List.generate(n, (index) {
+          final list = <Map<String, Object?>>[];
+          for (var mask = 1; mask < 128; mask++) {
+            final off = [for (var d = 0; d < 7; d++) if (mask & (1 << d) != 0) d];
+            if (!sizes.contains(off.length)) continue;
+            if (!closed.every(off.contains)) continue;
+            final workDays = [for (var d = 0; d < 7; d++) if (mask & (1 << d) == 0) d];
+            final dates = workDays.map((d) => monday.add(Duration(days: d))).toList();
+            final all = {...neighbours[index], ...dates};
+            if (sixDayViolation(all.map(iso).toList()) != null) continue;
+            final runs = _runs(all, window, sunday);
+            var score = off.where(priorityDays.contains).length * 100000;
+            score += runs.$1 * 40 + runs.$2 * 150;
+            if (needsSunday[index] && openDays.contains(6) && !off.contains(6)) score += 3000;
+            if (off.length == 1) score += 20000;
+            if (off.length == 3 && prevOffs[index] >= 2) score += 20000;
+            score += (off.fold<int>(0, (a, b) => a + b) + index + weekIndex.abs()) % 7;
+            list.add({'off': off, 'dates': dates, 'score': score});
           }
-        }
+          return list;
+        });
+      }
 
-        if (options.isEmpty) {
-          warnings.add('${e['name']} não possui combinação segura nesta semana; escala anterior preservada.');
-          continue;
+      List<Map<String, Object?>>? solve(Set<int> sizes) {
+        final cands = buildCandidates(sizes);
+        final counts = List.filled(7, 0);
+        final chosen = List<Map<String, Object?>?>.filled(n, null);
+        var nodes = 0;
+        bool dfs(int i) {
+          if (i == n) return true;
+          if (++nodes > 60000) return false;
+          final scored = <(int, Map<String, Object?>)>[];
+          for (final c in cands[i]) {
+            final off = c['off'] as List<int>;
+            if (off.any((d) => openDays.contains(d) && counts[d] >= maxOff)) continue;
+            scored.add(((c['score'] as int) + off.fold<int>(0, (a, d) => a + counts[d] * 1000), c));
+          }
+          scored.sort((x, y) => x.$1.compareTo(y.$1));
+          for (final item in scored) {
+            final off = item.$2['off'] as List<int>;
+            for (final d in off) { counts[d]++; }
+            chosen[i] = item.$2;
+            if (dfs(i + 1)) return true;
+            for (final d in off) { counts[d]--; }
+          }
+          return false;
         }
-        options.sort((a, b) => (a['score'] as int).compareTo(b['score'] as int));
-        final chosen = options.first;
-        final dates = chosen['dates'] as List<String>;
-        final off = chosen['off'] as Set<int>;
-        for (final day in off) { offCounts[day]++; }
+        return dfs(0) ? chosen.cast<Map<String, Object?>>() : null;
+      }
 
+      var plan = solve({2});
+      var flexible = false;
+      if (plan == null) {
+        plan = solve({1, 2, 3});
+        flexible = true;
+      }
+      if (plan == null) {
+        throw StateError('Não foi possível montar as folgas da loja ${entry.key} na semana de ${iso(monday)} respeitando o mínimo de $minStaffPerDay funcionário(s) por dia. Reduza o mínimo ou cadastre mais pessoas.');
+      }
+
+      for (var index = 0; index < n; index++) {
+        final e = team[index];
+        final id = e['id'] as int;
+        final dates = (plan[index]['dates'] as List<DateTime>).map(iso).toSet();
+        final offCount = 7 - dates.length;
+        if (flexible && offCount != 2) {
+          warnings.add('${e['name']}: semana de ${iso(monday)} com $offCount folga(s); a diferença é compensada em outra semana.');
+        }
         await tx.delete('assignments', where: 'employee_id=? AND work_date BETWEEN ? AND ?',
-          whereArgs: [id, iso(monday), iso(monday.add(const Duration(days: 6)))]);
+          whereArgs: [id, iso(monday), iso(sunday)]);
         for (var i = 0; i < 7; i++) {
           final date = monday.add(Duration(days: i));
           if (lastDate != null && date.isAfter(lastDate)) continue;
@@ -189,28 +259,22 @@ class ScheduleEngine {
         }
         final shift = effectiveShift(e);
         final target = shift['target_hours'] as int;
-        final base = shift['base_minutes'] as int;
-        if (base != target * 60 ~/ 5) {
+        if (shift['base_minutes'] != target * 60 ~/ 5) {
           final daily = shift['daily_minutes'] as int;
           warnings.add('${e['name']}: jornada ajustada para $target h/semana (${daily ~/ 60}h${(daily % 60).toString().padLeft(2, '0')} por dia).');
         }
       }
 
-      // Final safeguard: never commit a generated week that violates the configured
-      // minimum staffing level, including when an employee had no valid combination.
-      for (final entry in teamSizes.entries) {
-        for (final dayIndex in openDays) {
-          final day = monday.add(Duration(days: dayIndex));
-          if (lastDate != null && day.isAfter(lastDate)) continue;
-          final date = iso(day);
-          final result = await tx.rawQuery(
-            'SELECT COUNT(*) AS staff_count FROM assignments a INNER JOIN employees e ON e.id=a.employee_id WHERE e.active=1 AND e.store=? AND a.work_date=? AND a.worked=1',
-            [entry.key, date],
-          );
-          final working = (result.first['staff_count'] as num).toInt();
-          if (working < minStaffPerDay) {
-            throw StateError('Não foi possível manter o mínimo de $minStaffPerDay funcionário(s) na loja ${entry.key} em $date. Ajuste a escala ou a quantidade mínima.');
-          }
+      // Conferência final do mínimo de pessoas por dia.
+      for (final dayIndex in openDays) {
+        final day = monday.add(Duration(days: dayIndex));
+        if (lastDate != null && day.isAfter(lastDate)) continue;
+        final result = await tx.rawQuery(
+          'SELECT COUNT(*) AS staff_count FROM assignments a INNER JOIN employees e ON e.id=a.employee_id WHERE e.active=1 AND e.store=? AND a.work_date=? AND a.worked=1',
+          [entry.key, iso(day)],
+        );
+        if ((result.first['staff_count'] as num).toInt() < minStaffPerDay) {
+          throw StateError('Não foi possível manter o mínimo de $minStaffPerDay funcionário(s) na loja ${entry.key} em ${iso(day)}.');
         }
       }
     }

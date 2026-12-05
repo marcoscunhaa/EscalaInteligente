@@ -6,7 +6,7 @@ Aplicativo Flutter/Dart para Android e iOS, reconstruído a partir dos recursos 
 - Cadastro, edição e exclusão lógica de funcionários.
 - Função, loja, um ou dois períodos de horário e meta semanal individual.
 - Configuração dos dias de funcionamento.
-- Geração mensal 5×2 com rodízio de folgas: 1 mês a partir de 14/12/2026 (14/12 a 13/01), data de início ajustável na aba Escala. Ao tocar em um funcionário abre o calendário completo do mês.
+- Geração mensal 5×2 com rodízio de folgas: 1 mês a partir de 14/12/2026 (14/12 a 13/01), data de início ajustável na aba Escala. As 2 folgas semanais podem cair em dias separados; se o mínimo de equipe tornar impossível dar 2 folgas a todos, a semana pode ter 1 a 3 folgas (mínimo legal de 1 descanso semanal, CLT art. 67), compensadas em outra semana, com aviso. Nunca há mais de 6 dias seguidos de trabalho e a folga cai no domingo ao menos 1 vez a cada 3 semanas (Lei 10.101/2000). Ao tocar em um funcionário abre o calendário completo do mês.
 - Trocas entre funcionários da mesma loja, com validação de cinco dias e seis dias consecutivos.
 - SQLite local com inicialização automática.
 
