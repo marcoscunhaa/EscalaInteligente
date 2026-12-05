@@ -102,4 +102,35 @@ void main() {
       expect(ScheduleEngine.iso(days.last), '2027-01-13');
     });
   });
+  group('Horário reduzido por dia', () {
+    final emp = {
+      'shift1_start': '08:00', 'shift1_end': '12:00',
+      'shift2_start': '14:00', 'shift2_end': '18:00',
+      'target_hours': 42,
+    };
+    final rules = ScheduleEngine.parseDayRules(
+        ScheduleEngine.encodeDayRules({6: const DayRule(start: '08:00', end: '12:00')}));
+
+    test('ida e volta do JSON', () {
+      expect(rules[6]!.reduced, isTrue);
+      expect(rules[6]!.minutes, 240);
+      expect(ScheduleEngine.parseDayRules(null), isEmpty);
+    });
+
+    test('domingo de 4h: os outros 4 dias absorvem o resto de 42h', () {
+      // Semana 14-20/12/2026 completa: 4 dias normais + domingo (20/12).
+      final minutes = ScheduleEngine.workedMinutes(
+          emp, ['2026-12-14', '2026-12-15', '2026-12-16', '2026-12-17', '2026-12-20'], rules,
+          lastDate: DateTime(2027, 1, 13));
+      expect(minutes['2026-12-20'], 240);
+      expect(minutes['2026-12-14'], (2520 - 240) ~/ 4);
+      expect(minutes.values.fold<int>(0, (a, b) => a + b), 2520);
+    });
+
+    test('sem regra especial usa a jornada padrão', () {
+      final minutes = ScheduleEngine.workedMinutes(
+          emp, ['2026-12-14', '2026-12-15'], const {}, lastDate: DateTime(2027, 1, 13));
+      expect(minutes['2026-12-14'], 504);
+    });
+  });
 }

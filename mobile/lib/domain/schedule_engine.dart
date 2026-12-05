@@ -1,15 +1,29 @@
+import 'dart:convert';
+
 import 'package:sqflite/sqflite.dart';
+
+/// Regra de um dia da semana: horário normal (sem [start]/[end]) ou reduzido
+/// (ex.: domingo das 08:00 às 12:00). Dias fechados ficam fora de `open_days`.
+class DayRule {
+  const DayRule({this.start, this.end});
+  final String? start;
+  final String? end;
+  bool get reduced => start != null && end != null;
+  int get minutes =>
+      reduced ? ScheduleEngine.toMinutes(end!) - ScheduleEngine.toMinutes(start!) : 0;
+}
 
 class ScheduleEngine {
   static DateTime mondayOf(DateTime d) => DateTime(d.year, d.month, d.day).subtract(Duration(days: d.weekday - 1));
   static String iso(DateTime d) => d.toIso8601String().substring(0, 10);
+  static int toMinutes(String value) => _minutes(value);
   static int _minutes(String value) { final p = value.split(':'); return int.parse(p[0]) * 60 + int.parse(p[1]); }
   static String _clock(int value) {
     final n = value % (24 * 60);
     return '${(n ~/ 60).toString().padLeft(2, '0')}:${(n % 60).toString().padLeft(2, '0')}';
   }
 
-  static Map<String, Object?> effectiveShift(Map<String, Object?> employee) {
+  static Map<String, Object?> effectiveShift(Map<String, Object?> employee, {int? dailyMinutes}) {
     final start1 = employee['shift1_start'] as String;
     final end1 = employee['shift1_end'] as String;
     final start2 = employee['shift2_start'] as String?;
@@ -18,7 +32,7 @@ class ScheduleEngine {
     final second = start2 == null || end2 == null ? 0 : _minutes(end2) - _minutes(start2);
     final base = first + second;
     final target = (employee['target_hours'] as num?)?.toInt() ?? 42;
-    final targetDaily = target * 60 ~/ 5;
+    final targetDaily = dailyMinutes ?? target * 60 ~/ 5;
     final delta = targetDaily - base;
     var effectiveStart2 = start2;
     var effectiveEnd1 = end1;
@@ -58,6 +72,58 @@ class ScheduleEngine {
       'adjustment_minutes': delta, 'lunch_reduction': lunchReduction,
       'end_extension': endExtension, 'weekly_minutes': targetDaily * 5,
     };
+  }
+
+  static Map<int, DayRule> parseDayRules(Object? raw) {
+    if (raw is! String || raw.isEmpty) return {};
+    try {
+      final decoded = jsonDecode(raw) as Map<String, dynamic>;
+      final rules = <int, DayRule>{};
+      decoded.forEach((k, v) {
+        final m = v as Map<String, dynamic>;
+        if (m['start'] != null && m['end'] != null) {
+          rules[int.parse(k)] = DayRule(start: m['start'] as String, end: m['end'] as String);
+        }
+      });
+      return rules;
+    } catch (_) {
+      return {};
+    }
+  }
+
+  static String encodeDayRules(Map<int, DayRule> rules) => jsonEncode({
+        for (final e in rules.entries)
+          if (e.value.reduced) '${e.key}': {'start': e.value.start, 'end': e.value.end}
+      });
+
+  /// Minutos trabalhados em cada dia de trabalho ([workedIso]). Dias reduzidos
+  /// valem a duração da janela; numa semana completa de 5 dias, os demais dias
+  /// absorvem o restante da meta semanal (limitado a 10 h por dia).
+  /// [lastDate] é o fim do período: semanas que o ultrapassam são parciais.
+  static Map<String, int> workedMinutes(Map<String, Object?> employee, Iterable<String> workedIso, Map<int, DayRule> rules, {DateTime? lastDate}) {
+    final target = (employee['target_hours'] as num?)?.toInt() ?? 42;
+    final std = target * 60 ~/ 5;
+    final byWeek = <String, List<DateTime>>{};
+    for (final d in workedIso.map(DateTime.parse)) {
+      byWeek.putIfAbsent(iso(mondayOf(d)), () => []).add(d);
+    }
+    final result = <String, int>{};
+    for (final entry in byWeek.entries) {
+      final monday = DateTime.parse(entry.key);
+      final fullWeek = lastDate == null || !monday.add(const Duration(days: 6)).isAfter(lastDate);
+      final reducedDays = entry.value.where((d) => rules[d.weekday - 1]?.reduced ?? false).toList();
+      final normalDays = entry.value.length - reducedDays.length;
+      var normal = std;
+      if (fullWeek && entry.value.length == 5 && reducedDays.isNotEmpty && normalDays > 0) {
+        final reducedSum = reducedDays.fold<int>(0, (a, d) => a + rules[d.weekday - 1]!.minutes);
+        normal = ((target * 60 - reducedSum) ~/ normalDays).clamp(0, 600);
+      }
+      for (final d in entry.value) {
+        final rule = rules[d.weekday - 1];
+        result[iso(d)] = (rule != null && rule.reduced) ? rule.minutes : normal;
+      }
+    }
+    return result;
   }
 
   static DateTime? sixDayViolation(List<String> dates) {

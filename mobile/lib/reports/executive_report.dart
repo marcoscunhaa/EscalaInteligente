@@ -170,6 +170,7 @@ class ReportData {
     required int minStaffPerDay,
     required Set<int> openDays,
     required Set<int> priorityDays,
+    Map<int, DayRule> dayRules = const {},
     DateTime? generatedAt,
   }) {
     final isoDays = week.map(ScheduleEngine.iso).toList();
@@ -199,7 +200,12 @@ class ReportData {
         schedule: first + second,
         states: states,
         workedDays: worked,
-        hours: worked * (shift['daily_minutes'] as int) / 60,
+        hours: ScheduleEngine.workedMinutes(
+              e,
+              [for (var i = 0; i < isoDays.length; i++) if (states[i] == 1) isoDays[i]],
+              dayRules,
+            ).values.fold<int>(0, (a, b) => a + b) /
+            60,
         adjusted: (shift['adjustment_minutes'] as int) != 0,
       ));
     }

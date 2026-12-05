@@ -39,6 +39,7 @@ class _HomePageState extends State<HomePage> {
   List<Map<String, Object?>> assignments = [];
   Set<int> openDays = {0, 1, 2, 3, 4, 5, 6};
   Set<int> priorityDays = {};
+  Map<int, DayRule> dayRules = {};
   int targetHours = 42;
   int minStaffPerDay = 1;
   List<Map<String, Object?>> swapLogs = [];
@@ -92,6 +93,7 @@ class _HomePageState extends State<HomePage> {
           (jsonDecode(settings.first['priority_days'] as String) as List)
               .cast<int>()
               .toSet();
+      dayRules = ScheduleEngine.parseDayRules(settings.first['day_hours']);
       dataPath = LocalDatabase.instance.dataDirectory;
       loading = false;
     });
@@ -150,6 +152,7 @@ class _HomePageState extends State<HomePage> {
           'priority_days': jsonEncode(priorityDays.toList()..sort()),
           'target_hours': targetHours.toDouble(),
           'min_staff_per_day': minStaffPerDay,
+          'day_hours': ScheduleEngine.encodeDayRules(dayRules),
         },
         where: 'id=1');
     await db.update('employees', {'target_hours': targetHours.toDouble()});
@@ -788,6 +791,7 @@ class _HomePageState extends State<HomePage> {
         minStaffPerDay: minStaffPerDay,
         openDays: openDays,
         priorityDays: priorityDays,
+        dayRules: dayRules,
       );
       final bytes = await buildExecutiveReport(data);
       await Printing.layoutPdf(
@@ -1188,7 +1192,13 @@ class _HomePageState extends State<HomePage> {
     final work = states.where((v) => v == 1).length;
     final off = states.where((v) => v == 0).length;
     final shift = ScheduleEngine.effectiveShift(e);
-    final hours = work * (shift['daily_minutes'] as int) / 60;
+    final workedIso = [
+      for (var i = 0; i < days.length; i++)
+        if (states[i] == 1) iso(days[i])
+    ];
+    final minutesByDay = ScheduleEngine.workedMinutes(e, workedIso, dayRules,
+        lastDate: days.last);
+    final hours = minutesByDay.values.fold<int>(0, (a, b) => a + b) / 60;
     final todayIso = iso(DateTime.now());
     final gridStart = ScheduleEngine.mondayOf(days.first);
     final gridDays = days.last.difference(gridStart).inDays + 1;
@@ -1215,8 +1225,14 @@ class _HomePageState extends State<HomePage> {
           Text('${d.day}',
               style: TextStyle(fontSize: 14, fontWeight: FontWeight.w800, color: fg)),
           const SizedBox(height: 2),
-          Icon(isWork ? Icons.check_rounded : isOff ? Icons.coffee_rounded : Icons.remove_rounded,
-              size: 14, color: fg),
+          if (isWork && (dayRules[d.weekday - 1]?.reduced ?? false))
+            Text(
+              '${dayRules[d.weekday - 1]!.start!.substring(0, 2)}-${dayRules[d.weekday - 1]!.end!.substring(0, 2)}h',
+              style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.w800, color: fg),
+            )
+          else
+            Icon(isWork ? Icons.check_rounded : isOff ? Icons.coffee_rounded : Icons.remove_rounded,
+                size: 14, color: fg),
         ]),
       );
     }
@@ -1317,6 +1333,17 @@ class _HomePageState extends State<HomePage> {
               LegendDot(AppColors.teal600, 'Folga'),
               LegendDot(AppColors.faint, 'Sem escala'),
             ]),
+            for (var i = 0; i < 7; i++)
+              if (!openDays.contains(i) || (dayRules[i]?.reduced ?? false))
+                Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: Text(
+                    !openDays.contains(i)
+                        ? '${dayNames[i]}: loja fechada'
+                        : '${dayNames[i]}: horário reduzido ${dayRules[i]!.start}–${dayRules[i]!.end}',
+                    style: const TextStyle(fontSize: 12, color: AppColors.body),
+                  ),
+                ),
           ],
         ),
       ),
@@ -1776,6 +1803,107 @@ class _HomePageState extends State<HomePage> {
         ),
       );
 
+  String _fmtTime(TimeOfDay t) =>
+      '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
+
+  Future<void> _pickRuleTime(int day, {required bool start}) async {
+    final rule = dayRules[day]!;
+    final cur = (start ? rule.start : rule.end)!.split(':');
+    final picked = await showTimePicker(
+      context: context,
+      initialTime: TimeOfDay(hour: int.parse(cur[0]), minute: int.parse(cur[1])),
+    );
+    if (picked == null) return;
+    final t = _fmtTime(picked);
+    setState(() => dayRules[day] =
+        start ? DayRule(start: t, end: rule.end) : DayRule(start: rule.start, end: t));
+  }
+
+  Future<void> _saveDayHours() async {
+    for (final e in dayRules.entries) {
+      if (e.value.reduced &&
+          ScheduleEngine.toMinutes(e.value.end!) <= ScheduleEngine.toMinutes(e.value.start!)) {
+        message('${dayNames[e.key]}: o fim deve ser depois do início.');
+        return;
+      }
+    }
+    await saveDays();
+  }
+
+  Widget _dayHoursCard() => _settingCard(
+        icon: Icons.access_time_filled_rounded,
+        tone: Tone.brand,
+        title: 'Horário por dia',
+        subtitle:
+            'Sábado ou domingo podem ter horário reduzido (ex.: 08:00 às 12:00). Dias fechados ficam de folga para todos.',
+        children: [
+          for (var i = 0; i < 7; i++)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: !openDays.contains(i)
+                  ? Row(children: [
+                      SizedBox(
+                          width: 44,
+                          child: Text(dayNames[i],
+                              style: const TextStyle(
+                                  fontWeight: FontWeight.w800, color: AppColors.ink))),
+                      const StatusPill('Loja fechada', icon: Icons.lock_outline_rounded),
+                    ])
+                  : Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      Row(children: [
+                        SizedBox(
+                            width: 44,
+                            child: Text(dayNames[i],
+                                style: const TextStyle(
+                                    fontWeight: FontWeight.w800, color: AppColors.ink))),
+                        ChoiceChip(
+                          label: const Text('Normal'),
+                          selected: !(dayRules[i]?.reduced ?? false),
+                          onSelected: (_) => setState(() => dayRules.remove(i)),
+                        ),
+                        const SizedBox(width: 8),
+                        ChoiceChip(
+                          label: const Text('Reduzido'),
+                          selected: dayRules[i]?.reduced ?? false,
+                          onSelected: (_) => setState(() => dayRules[i] =
+                              dayRules[i] ?? const DayRule(start: '08:00', end: '12:00')),
+                        ),
+                      ]),
+                      if (dayRules[i]?.reduced ?? false)
+                        Padding(
+                          padding: const EdgeInsets.only(left: 44, top: 6),
+                          child: Row(children: [
+                            OutlinedButton(
+                              style: OutlinedButton.styleFrom(minimumSize: const Size(0, 38)),
+                              onPressed: () => _pickRuleTime(i, start: true),
+                              child: Text('Início ${dayRules[i]!.start}'),
+                            ),
+                            const SizedBox(width: 8),
+                            OutlinedButton(
+                              style: OutlinedButton.styleFrom(minimumSize: const Size(0, 38)),
+                              onPressed: () => _pickRuleTime(i, start: false),
+                              child: Text('Fim ${dayRules[i]!.end}'),
+                            ),
+                          ]),
+                        ),
+                    ]),
+            ),
+          const Text(
+            'Nos dias reduzidos, a pessoa trabalha só essa janela. As horas que faltam para a meta semanal são distribuídas nos outros dias de trabalho (máximo de 10 h por dia).',
+            style: TextStyle(fontSize: 12, color: AppColors.muted, height: 1.45),
+          ),
+          const SizedBox(height: 14),
+          SizedBox(
+            width: double.infinity,
+            child: FilledButton.icon(
+              onPressed: _saveDayHours,
+              icon: const Icon(Icons.save_rounded, size: 19),
+              label: const Text('Salvar horários'),
+            ),
+          ),
+        ],
+      );
+
   Widget settingsPage() => ListView(
         padding: const EdgeInsets.fromLTRB(20, 4, 20, 28),
         children: [
@@ -1868,6 +1996,7 @@ class _HomePageState extends State<HomePage> {
               ),
             ],
           ),
+          _dayHoursCard(),
           _settingCard(
             icon: Icons.groups_2_rounded,
             tone: Tone.success,
