@@ -1,10 +1,9 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
-import 'package:pdf/pdf.dart' as pdf;
-import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
 import 'data/local_database.dart';
 import 'domain/schedule_engine.dart';
+import 'reports/executive_report.dart';
 import 'theme/app_theme.dart';
 import 'widgets/ui_kit.dart';
 
@@ -156,17 +155,6 @@ class _HomePageState extends State<HomePage> {
     await db.update('employees', {'target_hours': targetHours.toDouble()});
     await refresh();
     message('Preferências da escala salvas para toda a equipe.');
-  }
-
-  String roleEmoji(String role) {
-    final value = role.toLowerCase();
-    if (value.contains('gerent') || value.contains('supervisor')) return '👑';
-    if (value.contains('caix')) return '💳';
-    if (value.contains('vend')) return '🛍️';
-    if (value.contains('estoq') || value.contains('almox')) return '📦';
-    if (value.contains('atend')) return '🤝';
-    if (value.contains('segur')) return '🛡️';
-    return '👤';
   }
 
   // ---------------------------------------------------------------------------
@@ -762,68 +750,26 @@ class _HomePageState extends State<HomePage> {
       message('Gere uma escala antes de exportar.');
       return;
     }
-    final doc = pw.Document();
-    final rows = <List<String>>[
-      ['Funcionário', 'Função', 'Loja', 'Horário', ...dayNames, 'Horas']
-    ];
-    for (final e in employees) {
-      var hours = 0.0;
-      final cells = <String>[];
-      final shift = ScheduleEngine.effectiveShift(e);
-      final firstShift = '${shift['start1']}-${shift['end1']}';
-      final secondShift =
-          shift['start2'] == null ? '' : ' / ${shift['start2']}-${shift['end2']}';
-      final schedule = firstShift + secondShift;
-      for (final d in week) {
-        final matches = assignments
-            .where((a) => a['employee_id'] == e['id'] && a['work_date'] == iso(d));
-        final row = matches.isEmpty ? null : matches.first;
-        final worked = row?['worked'] == 1;
-        cells.add(row == null ? '—' : worked ? 'Trabalho' : 'Folga');
-        if (worked) {
-          hours += (shift['daily_minutes'] as int) / 60;
-        }
-      }
-      rows.add([
-        e['name'] as String,
-        e['role'] as String,
-        e['store'] as String,
-        schedule,
-        ...cells,
-        '${hours.toStringAsFixed(1)}h'
-      ]);
+    try {
+      await loadSwapLogs();
+      final data = ReportData.build(
+        week: week,
+        employees: employees,
+        assignments: assignments,
+        swapLogs: swapLogs,
+        targetHours: targetHours,
+        minStaffPerDay: minStaffPerDay,
+        openDays: openDays,
+        priorityDays: priorityDays,
+      );
+      final bytes = await buildExecutiveReport(data);
+      await Printing.layoutPdf(
+        name: 'escala_${iso(week.first)}.pdf',
+        onLayout: (format) async => bytes,
+      );
+    } catch (e) {
+      message('Não foi possível gerar o PDF: $e');
     }
-    doc.addPage(pw.MultiPage(
-      build: (ctx) => [
-        pw.Header(
-          level: 0,
-          child: pw.Text(
-            'JORNADA 5X2 · ESCALA SEMANAL',
-            style: pw.TextStyle(
-              fontSize: 18,
-              fontWeight: pw.FontWeight.bold,
-              color: pdf.PdfColor(0.055, 0.141, 0.278),
-            ),
-          ),
-        ),
-        pw.Text('${dateLabel(week.first)} a ${dateLabel(week.last)}'),
-        pw.SizedBox(height: 16),
-        pw.Table.fromTextArray(
-          data: rows,
-          headerDecoration:
-              pw.BoxDecoration(color: pdf.PdfColor(0.055, 0.141, 0.278)),
-          headerStyle: pw.TextStyle(
-              color: pdf.PdfColors.white, fontWeight: pw.FontWeight.bold),
-          oddRowDecoration:
-              pw.BoxDecoration(color: pdf.PdfColor(0.957, 0.969, 0.988)),
-          cellStyle: const pw.TextStyle(fontSize: 8),
-        ),
-        pw.SizedBox(height: 12),
-        pw.Text(
-            'Documento gerado pelo Jornada 5x2. Horários exibidos consideram a meta semanal selecionada. Confira as regras aplicáveis antes de publicar.'),
-      ],
-    ));
-    await Printing.layoutPdf(onLayout: (format) => doc.save());
   }
 
   // ---------------------------------------------------------------------------
@@ -1063,7 +1009,7 @@ class _HomePageState extends State<HomePage> {
       padding: const EdgeInsets.fromLTRB(14, 14, 4, 14),
       margin: const EdgeInsets.only(bottom: 12),
       child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        AvatarBadge(roleEmoji(e['role'] as String), size: 54),
+        ProfileAvatar(name: e['name'] as String, role: e['role'] as String, size: 56),
         const SizedBox(width: 14),
         Expanded(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -1430,7 +1376,7 @@ class _HomePageState extends State<HomePage> {
       margin: const EdgeInsets.only(bottom: 14),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Row(children: [
-          AvatarBadge(roleEmoji(e['role'] as String), size: 48),
+          ProfileAvatar(name: e['name'] as String, role: e['role'] as String, size: 48),
           const SizedBox(width: 12),
           Expanded(
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [

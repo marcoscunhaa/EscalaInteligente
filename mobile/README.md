@@ -17,6 +17,13 @@ Na primeira inicialização, o app cria a pasta privada `EscalaInteligente` dent
 O visual segue uma linha corporativa: azul-marinho e azul royal, verde-água para folgas e detalhes em dourado, com sombras leves em camadas.
 - `lib/theme/app_theme.dart`: paleta (`AppColors`), sombras (`AppShadows`) e `ThemeData` global.
 - `lib/widgets/ui_kit.dart`: componentes reutilizáveis (`SoftCard`, `StatusPill`, `IconBadge`, `HeroPanel`, `DayCell`, etc.).
+- `ProfileAvatar` (em `ui_kit.dart`): avatar de perfil circular com iniciais, gradiente exclusivo por pessoa e selo da função, usado nas abas Equipe e Escala.
+
+## Relatório PDF para a diretoria
+`lib/reports/executive_report.dart` gera o PDF A4 paisagem exportado na aba Escala:
+- **Página 1 (resumo executivo):** indicadores (equipe, lojas, meta, cobertura média, horas planejadas, pontos de atenção), gráfico de cobertura diária, resumo por loja e pontos de atenção (dias abaixo da equipe mínima, folgas em dias de maior demanda, colaboradores fora do 5x2).
+- **Páginas seguintes (detalhamento):** matriz por loja com a jornada diária, a situação de cada dia, dias e horas de cada colaborador, mais as trocas registradas na semana.
+- A montagem dos dados (`ReportData.build`) é separada do desenho do PDF e coberta por `test/executive_report_test.dart`.
 
 ## Builds automáticos (GitHub Actions)
 O workflow `.github/workflows/mobile-build.yml` roda a cada push em `main`, `feature/flutter-mobile` e `feature/remake-visual-mobile` (e manualmente em *Actions → Run workflow*) e publica dois artefatos:

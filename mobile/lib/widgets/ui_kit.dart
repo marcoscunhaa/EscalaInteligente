@@ -496,3 +496,136 @@ class LegendDot extends StatelessWidget {
         ],
       );
 }
+
+/// Ícone representativo da função, usado no selo do avatar.
+IconData roleIcon(String role) {
+  final v = role.toLowerCase();
+  if (v.contains('gerent') || v.contains('supervisor')) {
+    return Icons.workspace_premium_rounded;
+  }
+  if (v.contains('caix')) return Icons.point_of_sale_rounded;
+  if (v.contains('vend')) return Icons.shopping_bag_rounded;
+  if (v.contains('estoq') || v.contains('almox')) return Icons.inventory_2_rounded;
+  if (v.contains('atend')) return Icons.support_agent_rounded;
+  if (v.contains('segur')) return Icons.shield_rounded;
+  return Icons.badge_rounded;
+}
+
+/// Iniciais para o avatar: primeira e última palavra do nome.
+String initialsOf(String name) {
+  final parts =
+      name.trim().split(RegExp(r'\s+')).where((p) => p.isNotEmpty).toList();
+  if (parts.isEmpty) return '?';
+  if (parts.length == 1) return parts.first.characters.first.toUpperCase();
+  return (parts.first.characters.first + parts.last.characters.first)
+      .toUpperCase();
+}
+
+/// Avatar de perfil: círculo com gradiente exclusivo por pessoa, iniciais,
+/// anel branco, sombra leve e selo da função no canto inferior.
+class ProfileAvatar extends StatelessWidget {
+  const ProfileAvatar({
+    super.key,
+    required this.name,
+    required this.role,
+    this.size = 56,
+    this.showRoleBadge = true,
+  });
+
+  final String name;
+  final String role;
+  final double size;
+  final bool showRoleBadge;
+
+  static const List<List<Color>> _palettes = [
+    [Color(0xFF2358E6), Color(0xFF16346A)], // azul royal
+    [Color(0xFF0C9A88), Color(0xFF0A5F6B)], // verde-água
+    [Color(0xFF5B5BD6), Color(0xFF30307F)], // índigo
+    [Color(0xFFB9852B), Color(0xFF7A5210)], // bronze
+    [Color(0xFF3F6FA8), Color(0xFF1B3A5E)], // aço
+    [Color(0xFF8A4FA3), Color(0xFF4F2A68)], // ameixa
+    [Color(0xFFC2566B), Color(0xFF7D2A40)], // vinho
+    [Color(0xFF2E8B6A), Color(0xFF1B5A44)], // esmeralda
+  ];
+
+  List<Color> get _colors {
+    var h = 0;
+    for (final c in name.trim().toLowerCase().codeUnits) {
+      h = (h * 31 + c) & 0x7fffffff;
+    }
+    return _palettes[h % _palettes.length];
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = _colors;
+    final badge = size * 0.36;
+    return SizedBox(
+      width: size,
+      height: size,
+      child: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          Container(
+            width: size,
+            height: size,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              gradient: LinearGradient(
+                colors: colors,
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+              ),
+              border: Border.all(color: Colors.white, width: size * 0.045),
+              boxShadow: [
+                BoxShadow(
+                  color: colors.last.withValues(alpha: 0.28),
+                  blurRadius: 12,
+                  offset: const Offset(0, 5),
+                ),
+                const BoxShadow(
+                  color: Color(0x14081426),
+                  blurRadius: 2,
+                  offset: Offset(0, 1),
+                ),
+              ],
+            ),
+            alignment: Alignment.center,
+            child: Text(
+              initialsOf(name),
+              style: TextStyle(
+                color: Colors.white,
+                fontSize: size * 0.34,
+                fontWeight: FontWeight.w800,
+                letterSpacing: 0.4,
+                height: 1,
+              ),
+            ),
+          ),
+          if (showRoleBadge)
+            Positioned(
+              right: -size * 0.04,
+              bottom: -size * 0.04,
+              child: Container(
+                width: badge,
+                height: badge,
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  shape: BoxShape.circle,
+                  border: Border.all(color: AppColors.line),
+                  boxShadow: const [
+                    BoxShadow(
+                      color: Color(0x1F081426),
+                      blurRadius: 4,
+                      offset: Offset(0, 1),
+                    ),
+                  ],
+                ),
+                child: Icon(roleIcon(role), size: badge * 0.58, color: colors.first),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
