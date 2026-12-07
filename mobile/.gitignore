@@ -6,3 +6,10 @@ build/
 .flutter-plugins-dependencies
 .idea/
 .vscode/
+
+# Assinatura Android: nunca versionar
+android/key.properties
+android/app/*.jks
+*.jks
+*.keystore
+*.base64.txt
