@@ -32,15 +32,46 @@ A logo do Jornada 5x2 é um anel de sete cápsulas (uma semana): cinco azuis par
 - A montagem dos dados (`ReportData.build`) é separada do desenho do PDF e coberta por `test/executive_report_test.dart`.
 
 ## Builds automáticos (GitHub Actions)
-O workflow `.github/workflows/mobile-build.yml` roda a cada push em `main`, `feature/flutter-mobile`, `feature/remake-visual-mobile` e `feature/logo-icone-app` (e manualmente em *Actions → Run workflow*) e publica dois artefatos:
+O workflow `.github/workflows/mobile-build.yml` roda a cada push em `main`, `feature/flutter-mobile`, `feature/remake-visual-mobile`, `feature/logo-icone-app` e `feature/preparar-play-store` (e manualmente em *Actions → Run workflow*) e publica estes artefatos:
 - **jornada-5x2-android-apk**: APK de release para instalar direto no Android.
+- **jornada-5x2-android-aab**: App Bundle assinado com a chave de upload, o arquivo que vai para a Play Store (só é gerado quando os *secrets* de assinatura existem; veja abaixo).
 - **jornada-5x2-ios-ipa-unsigned**: IPA do iOS **sem assinatura**. Ele compila, mas não instala em iPhone como está: é preciso assiná-lo (Apple Developer Program, ou re-assinatura via AltStore/Sideloadly com Apple ID). Para publicar na App Store/TestFlight, será necessário configurar certificado e perfil de provisionamento como *secrets* do repositório.
+
+## Publicar na Play Store
+O workflow já deixa o Android pronto para a Play Store. Falta só você criar a chave de assinatura e cadastrar os *secrets*.
+
+**1. Package name.** O applicationId é `br.com.marcosdata.escala_inteligente` (prefixo definido em `APP_ORG`, no topo do workflow). A Play Store rejeita `com.example`, e o package name **não pode mais mudar depois da primeira publicação**. Se quiser outro prefixo, troque `APP_ORG` *antes* de enviar o primeiro AAB (e o `--org` do comando local mais abaixo).
+
+**2. Criar a keystore de upload (uma vez, no seu computador).**
+```bash
+keytool -genkey -v -keystore upload-keystore.jks -keyalg RSA -keysize 2048 -validity 10000 -alias upload
+base64 -w0 upload-keystore.jks > upload-keystore.base64.txt   # no macOS: base64 -i upload-keystore.jks
+```
+Use senhas **sem barra invertida (`\`)**. **Faça backup do `.jks` e das senhas** (gerenciador de senhas + cópia offline) e nunca os envie ao Git (o `.gitignore` já bloqueia `*.jks` e `key.properties`). Ao criar o app na Play Console, mantenha o *Play App Signing* ativado: assim a chave que os usuários veem fica com o Google e, se você perder a chave de upload, dá para pedir um reset.
+
+**3. Cadastrar os secrets** em *GitHub → Settings → Secrets and variables → Actions*:
+
+| Secret | Valor |
+| --- | --- |
+| `ANDROID_KEYSTORE_BASE64` | conteúdo de `upload-keystore.base64.txt` |
+| `ANDROID_KEYSTORE_PASSWORD` | senha da keystore |
+| `ANDROID_KEY_ALIAS` | `upload` (ou o alias que você usou) |
+| `ANDROID_KEY_PASSWORD` | senha da chave |
+
+**4. Gerar o AAB.** Rode o workflow (*Actions → Run workflow*) e baixe o artefato `jornada-5x2-android-aab`. É esse `app-release.aab` que você envia na Play Console.
+
+**Como o build protege você**
+- `--build-number` usa o número da execução do workflow como `versionCode`, então cada build tem um número maior que o anterior (a Play exige isso). Para mudar a versão exibida (`1.0.0`), edite `version` no `pubspec.yaml`.
+- Sem os secrets, o APK sai com chave de debug só para teste e o AAB **não** é publicado como artefato.
+- O passo *Verify package name, target API and signature* (`tool/verify_android_build.sh`) derruba o build se o package for `com.example`, se o `targetSdkVersion` for menor que `MIN_TARGET_SDK` (36, exigência atual da Play Store) ou se, com secrets configurados, o APK estiver assinado com a chave de debug.
+- `tool/configure_android_release.py` edita o `build.gradle(.kts)` gerado pelo Flutter e **falha com erro claro** se o formato do arquivo mudar, em vez de publicar com a chave errada.
+- Se o Flutter *stable* um dia gerar `targetSdk` abaixo do mínimo, o build falha: atualize o Flutter ou ajuste o `MIN_TARGET_SDK` conforme a [política da Play Store](https://support.google.com/googleplay/android-developer/answer/11926878?hl=en).
 
 ## Gerar as pastas nativas Android/iOS
 O repositório contém o código Flutter e as dependências. Com o Flutter SDK instalado, gere os projetos nativos uma vez dentro da pasta `mobile`:
 
 ```bash
-flutter create --platforms=android,ios .
+flutter create --platforms=android,ios --org br.com.marcosdata .
 ```
 
 Depois execute:

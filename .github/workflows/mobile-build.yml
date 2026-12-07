@@ -8,6 +8,7 @@ on:
       - feature/flutter-mobile
       - feature/remake-visual-mobile
       - feature/logo-icone-app
+      - feature/preparar-play-store
     paths:
       - "mobile/**"
       - ".github/workflows/mobile-build.yml"
@@ -15,13 +16,20 @@ on:
 permissions:
   contents: read
 
+env:
+  # Prefixo do package name (applicationId = APP_ORG.escala_inteligente).
+  # ATENÇÃO: depois da primeira publicação na Play Store ele NÃO pode mais mudar.
+  APP_ORG: br.com.marcosdata
+  # targetSdkVersion mínimo que a Play Store aceita para apps novos e atualizações.
+  MIN_TARGET_SDK: "36"
+
 concurrency:
   group: mobile-build-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   android:
-    name: Android (APK)
+    name: Android (APK + AAB)
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -41,11 +49,45 @@ jobs:
 
       - name: Generate Android project files
         run: |
-          flutter create --platforms=android --project-name=escala_inteligente /tmp/escala_native
+          flutter create --platforms=android --org "$APP_ORG" --project-name=escala_inteligente /tmp/escala_native
           cp -R /tmp/escala_native/android mobile/android
           sed -i 's/android:label="[^"]*"/android:label="Jornada 5x2"/' mobile/android/app/src/main/AndroidManifest.xml
           # ícone do app (logo Jornada 5x2) no lugar do ícone padrão do Flutter
           cp -R mobile/native_icons/android/res/. mobile/android/app/src/main/res/
+
+      - name: Check release signing secrets
+        id: signing
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::Sem ANDROID_KEYSTORE_BASE64 nos secrets: o APK sai com chave de debug (só teste) e o AAB não é publicado como artefato. Veja mobile/README.md."
+          fi
+
+      - name: Configure release signing
+        env:
+          SIGNING_ENABLED: ${{ steps.signing.outputs.enabled }}
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          python3 mobile/tool/configure_android_release.py mobile/android/app
+          if [ "$SIGNING_ENABLED" = "true" ]; then
+            : "${KEYSTORE_PASSWORD:?secret ANDROID_KEYSTORE_PASSWORD não definido}"
+            : "${KEY_ALIAS:?secret ANDROID_KEY_ALIAS não definido}"
+            : "${KEY_PASSWORD:?secret ANDROID_KEY_PASSWORD não definido}"
+            printf '%s' "$KEYSTORE_BASE64" | base64 -d > mobile/android/app/upload-keystore.jks
+            {
+              echo "storeFile=upload-keystore.jks"
+              echo "storePassword=$KEYSTORE_PASSWORD"
+              echo "keyAlias=$KEY_ALIAS"
+              echo "keyPassword=$KEY_PASSWORD"
+            } > mobile/android/key.properties
+          fi
 
       - name: Install Flutter dependencies
         working-directory: mobile
@@ -60,9 +102,19 @@ jobs:
         working-directory: mobile
         run: flutter test
 
+      # --build-number vira o versionCode: a Play Store exige um número maior a cada envio.
       - name: Build release APK
         working-directory: mobile
-        run: flutter build apk --release
+        run: flutter build apk --release --build-number=${{ github.run_number }}
+
+      - name: Build release App Bundle (AAB)
+        working-directory: mobile
+        run: flutter build appbundle --release --build-number=${{ github.run_number }}
+
+      - name: Verify package name, target API and signature
+        env:
+          SIGNING_ENABLED: ${{ steps.signing.outputs.enabled }}
+        run: bash mobile/tool/verify_android_build.sh mobile/build/app/outputs/flutter-apk/app-release.apk "$MIN_TARGET_SDK" "$SIGNING_ENABLED"
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
@@ -71,6 +123,15 @@ jobs:
           path: mobile/build/app/outputs/flutter-apk/app-release.apk
           if-no-files-found: error
           retention-days: 14
+
+      - name: Upload AAB (para a Play Store)
+        if: steps.signing.outputs.enabled == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: jornada-5x2-android-aab
+          path: mobile/build/app/outputs/bundle/release/app-release.aab
+          if-no-files-found: error
+          retention-days: 30
 
   ios:
     name: iOS (IPA sem assinatura)
@@ -87,7 +148,7 @@ jobs:
 
       - name: Generate iOS project files
         run: |
-          flutter create --platforms=ios --project-name=escala_inteligente /tmp/escala_native
+          flutter create --platforms=ios --org "$APP_ORG" --project-name=escala_inteligente /tmp/escala_native
           cp -R /tmp/escala_native/ios mobile/ios
           PLIST=mobile/ios/Runner/Info.plist
           /usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName 'Jornada 5x2'" "$PLIST" \
