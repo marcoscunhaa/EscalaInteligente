@@ -25,11 +25,12 @@ A logo do Jornada 5x2 é um anel de sete cápsulas (uma semana): cinco azuis par
 - `native_icons/`: ícones prontos de Android (adaptativo + monocromático para ícones temáticos do Android 13+) e iOS (`AppIcon.appiconset`). Como `android/` e `ios/` são gerados pelo `flutter create`, o workflow copia essas pastas por cima do ícone padrão do Flutter. Se você gerar as pastas nativas localmente, copie `native_icons/android/res/.` para `android/app/src/main/res/` e `native_icons/ios/AppIcon.appiconset/.` para `ios/Runner/Assets.xcassets/AppIcon.appiconset/`.
 - Para alterar cores ou formas, edite `tool/generate_brand_assets.py` e rode `python3 tool/generate_brand_assets.py` dentro de `mobile` (precisa de `rsvg-convert` e Pillow).
 
-## Relatório PDF para a diretoria
-`lib/reports/executive_report.dart` gera o PDF A4 paisagem exportado na aba Escala (o app pergunta qual semana do mês exportar):
-- **Página 1 (resumo executivo):** indicadores (equipe, lojas, meta, cobertura média, horas planejadas, pontos de atenção), gráfico de cobertura diária, resumo por loja e pontos de atenção (dias abaixo da equipe mínima, folgas em dias de maior demanda, colaboradores fora do 5x2).
-- **Páginas seguintes (detalhamento):** matriz por loja com a jornada diária, a situação de cada dia, dias e horas de cada colaborador, mais as trocas registradas na semana.
-- A montagem dos dados (`ReportData.build`) é separada do desenho do PDF e coberta por `test/executive_report_test.dart`.
+## PDF da escala mensal por equipe
+`lib/reports/team_schedule_report.dart` gera o PDF A4 retrato exportado na aba Escala. Ao tocar em **Exportar PDF**, o app pergunta de qual **equipe** (cada loja é uma equipe) gerar o arquivo:
+- **Uma página por colaborador**, em ordem alfabética, com cabeçalho (nome, função, período), indicadores (dias de trabalho, folgas, carga horária, horário diário), calendário do mês e lista das folgas.
+- Sem cobertura diária, gráficos ou indicadores gerenciais: só o que o colaborador precisa consultar.
+- O arquivo sugerido é `escala_<equipe>_<inicio>.pdf`.
+- A montagem dos dados (`TeamScheduleData.build`) é separada do desenho do PDF e coberta por `test/team_schedule_report_test.dart`.
 
 ## Builds automáticos (GitHub Actions)
 O workflow `.github/workflows/mobile-build.yml` roda a cada push em `main`, `feature/flutter-mobile`, `feature/remake-visual-mobile`, `feature/logo-icone-app` e `feature/preparar-play-store` (e manualmente em *Actions → Run workflow*) e publica estes artefatos:
