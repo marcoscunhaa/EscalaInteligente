@@ -803,47 +803,26 @@ class _HomePageState extends State<HomePage> {
   // Estrutura geral
   // ---------------------------------------------------------------------------
 
-  Widget _brandMark() => Container(
-        width: 44,
-        height: 44,
-        decoration: BoxDecoration(
-          gradient: const LinearGradient(
-            colors: [AppColors.navy700, AppColors.navy900],
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-          ),
-          borderRadius: BorderRadius.circular(14),
-          boxShadow: const [
-            BoxShadow(
-                color: Color(0x330E2447), blurRadius: 14, offset: Offset(0, 6)),
-          ],
-        ),
-        child: Stack(
-          alignment: Alignment.center,
-          children: [
-            const Icon(Icons.calendar_month_rounded,
-                color: Colors.white, size: 22),
-            Positioned(
-              right: 8,
-              top: 8,
-              child: Container(
-                width: 7,
-                height: 7,
-                decoration: const BoxDecoration(
-                    color: AppColors.gold500, shape: BoxShape.circle),
-              ),
-            ),
-          ],
-        ),
-      );
+  Widget _brandMark() => const BrandLogo(size: 44);
 
   @override
   Widget build(BuildContext context) {
     if (loading) {
       return const Scaffold(
         body: Center(
-          child: CircularProgressIndicator(
-              color: AppColors.blue600, strokeWidth: 3),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              BrandLogo(size: 88),
+              SizedBox(height: 28),
+              SizedBox(
+                width: 26,
+                height: 26,
+                child: CircularProgressIndicator(
+                    color: AppColors.blue600, strokeWidth: 3),
+              ),
+            ],
+          ),
         ),
       );
     }
