@@ -3,7 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:printing/printing.dart';
 import 'data/local_database.dart';
 import 'domain/schedule_engine.dart';
-import 'reports/executive_report.dart';
+import 'reports/team_schedule_report.dart';
 import 'theme/app_theme.dart';
 import 'widgets/ui_kit.dart';
 
@@ -751,53 +751,121 @@ class _HomePageState extends State<HomePage> {
       message('Gere uma escala antes de exportar.');
       return;
     }
-    final first = monday;
-    final weekCount = (period.last.difference(first).inDays ~/ 7) + 1;
-    final chosen = await showDialog<int>(
+    final teams = TeamScheduleData.teamsOf(employees);
+    if (teams.isEmpty) {
+      message('Cadastre funcionários antes de exportar.');
+      return;
+    }
+    final days = period;
+    final team = await showModalBottomSheet<String>(
       context: context,
-      builder: (ctx) => SimpleDialog(
-        backgroundColor: Colors.white,
-        surfaceTintColor: Colors.transparent,
-        title: const Text('Exportar relatório semanal'),
-        children: [
-          const Padding(
-            padding: EdgeInsets.fromLTRB(24, 0, 24, 8),
-            child: Text('Escolha a semana do mês para a diretoria.',
-                style: TextStyle(fontSize: 12.5, color: AppColors.muted)),
+      backgroundColor: Colors.white,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
+      builder: (ctx) => SafeArea(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+              maxHeight: MediaQuery.of(ctx).size.height * 0.8),
+          child: ListView(
+            shrinkWrap: true,
+            padding: const EdgeInsets.fromLTRB(20, 14, 20, 20),
+            children: [
+              Center(
+                child: Container(
+                  width: 42,
+                  height: 4,
+                  decoration: BoxDecoration(
+                      color: AppColors.line,
+                      borderRadius: BorderRadius.circular(4)),
+                ),
+              ),
+              const SizedBox(height: 18),
+              const Text(
+                'Exportar escala em PDF',
+                style: TextStyle(
+                  fontSize: 19,
+                  fontWeight: FontWeight.w800,
+                  color: AppColors.ink,
+                  letterSpacing: -0.3,
+                ),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                'Escolha a equipe. Cada colaborador recebe uma página com a escala de ${shortDate(days.first)} a ${shortDate(days.last)}.',
+                style: const TextStyle(
+                    fontSize: 12.5, color: AppColors.muted, height: 1.4),
+              ),
+              const SizedBox(height: 14),
+              for (final name in teams)
+                _teamOption(ctx, name,
+                    employees.where((e) => e['store'] == name).length),
+            ],
           ),
-          for (var w = 0; w < weekCount; w++)
-            SimpleDialogOption(
-              onPressed: () => Navigator.pop(ctx, w),
-              child: Text(
-                  'Semana ${w + 1} · ${shortDate(first.add(Duration(days: 7 * w)))} a ${shortDate(first.add(Duration(days: 7 * w + 6)))}'),
-            ),
-        ],
+        ),
       ),
     );
-    if (chosen == null) return;
-    final week =
-        List.generate(7, (i) => first.add(Duration(days: 7 * chosen + i)));
+    if (team == null) return;
     try {
-      await loadSwapLogs();
-      final data = ReportData.build(
-        week: week,
+      final data = TeamScheduleData.build(
+        team: team,
+        days: days,
         employees: employees,
         assignments: assignments,
-        swapLogs: swapLogs,
-        targetHours: targetHours,
-        minStaffPerDay: minStaffPerDay,
-        openDays: openDays,
-        priorityDays: priorityDays,
       );
-      final bytes = await buildExecutiveReport(data);
+      final bytes = await buildTeamScheduleReport(data);
       await Printing.layoutPdf(
-        name: 'escala_${iso(week.first)}.pdf',
+        name: teamReportFileName(data),
         onLayout: (format) async => bytes,
       );
     } catch (e) {
       message('Não foi possível gerar o PDF: $e');
     }
   }
+
+  Widget _teamOption(BuildContext ctx, String name, int people) => Padding(
+        padding: const EdgeInsets.only(bottom: 10),
+        child: Material(
+          color: AppColors.field,
+          borderRadius: BorderRadius.circular(16),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(16),
+            onTap: () => Navigator.pop(ctx, name),
+            child: Container(
+              padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(color: AppColors.line),
+              ),
+              child: Row(children: [
+                const IconBadge(Icons.storefront_rounded, size: 42),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(name,
+                          style: const TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w800,
+                              color: AppColors.ink)),
+                      const SizedBox(height: 2),
+                      Text(
+                          people == 1
+                              ? '1 colaborador'
+                              : '$people colaboradores',
+                          style: const TextStyle(
+                              fontSize: 12, color: AppColors.muted)),
+                    ],
+                  ),
+                ),
+                const Icon(Icons.picture_as_pdf_outlined,
+                    size: 20, color: AppColors.blue600),
+              ]),
+            ),
+          ),
+        ),
+      );
 
   // ---------------------------------------------------------------------------
   // Estrutura geral
