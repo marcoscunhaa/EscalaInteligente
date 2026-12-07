@@ -32,9 +32,15 @@ def _indent_of(text: str, pos: int) -> str:
 
 
 def patch_kts(text: str) -> str:
+    # Em Gradle Kotlin DSL, o identificador `java` pode ser resolvido como
+    # extensão do projeto Gradle, e não como o package Java. Importe a classe
+    # explicitamente no topo do script para evitar "Unresolved reference: util".
+    if not re.search(r"^import\s+java\.util\.Properties\s*$", text, re.M):
+        text = "import java.util.Properties\n\n" + text
+
     props = (
         f"{MARK}\n"
-        "val keystoreProperties = java.util.Properties()\n"
+        "val keystoreProperties = Properties()\n"
         'val keystorePropertiesFile = rootProject.file("key.properties")\n'
         "if (keystorePropertiesFile.exists()) {\n"
         "    keystorePropertiesFile.inputStream().use { keystoreProperties.load(it) }\n"
