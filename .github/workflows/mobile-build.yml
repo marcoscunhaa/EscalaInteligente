@@ -7,6 +7,7 @@ on:
       - main
       - feature/flutter-mobile
       - feature/remake-visual-mobile
+      - feature/logo-icone-app
     paths:
       - "mobile/**"
       - ".github/workflows/mobile-build.yml"
@@ -43,6 +44,8 @@ jobs:
           flutter create --platforms=android --project-name=escala_inteligente /tmp/escala_native
           cp -R /tmp/escala_native/android mobile/android
           sed -i 's/android:label="[^"]*"/android:label="Jornada 5x2"/' mobile/android/app/src/main/AndroidManifest.xml
+          # ícone do app (logo Jornada 5x2) no lugar do ícone padrão do Flutter
+          cp -R mobile/native_icons/android/res/. mobile/android/app/src/main/res/
 
       - name: Install Flutter dependencies
         working-directory: mobile
@@ -89,6 +92,8 @@ jobs:
           PLIST=mobile/ios/Runner/Info.plist
           /usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName 'Jornada 5x2'" "$PLIST" \
             || /usr/libexec/PlistBuddy -c "Add :CFBundleDisplayName string 'Jornada 5x2'" "$PLIST"
+          # ícone do app (logo Jornada 5x2) no lugar do ícone padrão do Flutter
+          cp -R mobile/native_icons/ios/AppIcon.appiconset/. mobile/ios/Runner/Assets.xcassets/AppIcon.appiconset/
 
       - name: Install Flutter dependencies
         working-directory: mobile

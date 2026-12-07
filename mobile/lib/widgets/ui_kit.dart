@@ -629,3 +629,32 @@ class ProfileAvatar extends StatelessWidget {
     );
   }
 }
+
+/// Logo do Jornada 5x2: anel de sete cápsulas (5 dias de trabalho em azul e
+/// 2 de folga em dourado) com o monograma "J". O arquivo é o mesmo ícone
+/// usado no launcher (`tool/generate_brand_assets.py`).
+class BrandLogo extends StatelessWidget {
+  const BrandLogo({super.key, this.size = 44});
+
+  final double size;
+
+  @override
+  Widget build(BuildContext context) => Container(
+        width: size,
+        height: size,
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(size * 0.2266),
+          boxShadow: const [
+            BoxShadow(
+                color: Color(0x330E2447), blurRadius: 14, offset: Offset(0, 6)),
+          ],
+        ),
+        child: Image.asset(
+          'assets/brand/logo_app.png',
+          width: size,
+          height: size,
+          filterQuality: FilterQuality.high,
+          semanticLabel: 'Logo Jornada 5x2',
+        ),
+      );
+}
