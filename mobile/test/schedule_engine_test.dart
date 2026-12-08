@@ -24,6 +24,58 @@ void main() {
       expect(result, DateTime(2026,12,3));
     });
   });
+  group('ScheduleEngine.allocateOffDays', () {
+    test('distribui folgas para três pessoas mantendo duas trabalhando por dia', () {
+      final pairs = <Set<int>>[
+        for (var a = 0; a < 7; a++)
+          for (var b = a + 1; b < 7; b++) {a, b},
+      ];
+      final result = ScheduleEngine.allocateOffDays(
+        [pairs, pairs, pairs],
+        openDays: {0, 1, 2, 3, 4, 5, 6},
+        maxOffPerDay: 1,
+      );
+
+      expect(result, isNotNull);
+      expect(result, hasLength(3));
+      final offCounts = List<int>.filled(7, 0);
+      for (final off in result!) {
+        expect(off, hasLength(2));
+        for (final day in off) {
+          offCounts[day]++;
+        }
+      }
+      expect(offCounts.every((count) => count <= 1), isTrue);
+      expect(offCounts.reduce((a, b) => a + b), 6);
+    });
+
+    test('permite três pessoas com loja aberta em cinco dias e mínimo de duas', () {
+      final result = ScheduleEngine.allocateOffDays(
+        [
+          [{5, 6}],
+          [{5, 6}],
+          [{5, 6}],
+        ],
+        openDays: {0, 1, 2, 3, 4},
+        maxOffPerDay: 1,
+      );
+      expect(result, [ {5, 6}, {5, 6}, {5, 6} ]);
+    });
+
+    test('retorna sem solução quando as combinações excedem o mínimo permitido', () {
+      final result = ScheduleEngine.allocateOffDays(
+        [
+          [{0, 1}],
+          [{0, 1}],
+          [{0, 1}],
+        ],
+        openDays: {0, 1, 2, 3, 4, 5, 6},
+        maxOffPerDay: 1,
+      );
+      expect(result, isNull);
+    });
+  });
+
   group('ScheduleEngine.respectsMinimumStaffing', () {
     test('bloqueia uma segunda folga quando só pode haver uma por dia', () {
       expect(
