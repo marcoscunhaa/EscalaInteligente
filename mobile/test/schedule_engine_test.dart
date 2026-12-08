@@ -91,6 +91,70 @@ void main() {
     });
   });
 
+  group('ScheduleEngine.validateExchangeStates', () {
+    test('aceita troca em que as folgas se alternam entre os dois dias', () {
+      // 1 = trabalha, 0 = folga. A trabalha e B folga no 1º dia; no 2º é o contrário.
+      expect(
+        ScheduleEngine.validateExchangeStates(aFirst: 1, bFirst: 0, aSecond: 0, bSecond: 1),
+        isNull,
+      );
+      expect(
+        ScheduleEngine.validateExchangeStates(aFirst: 0, bFirst: 1, aSecond: 1, bSecond: 0),
+        isNull,
+      );
+    });
+
+    test('recusa quando os dois têm o mesmo estado no primeiro dia', () {
+      expect(
+        ScheduleEngine.validateExchangeStates(aFirst: 1, bFirst: 1, aSecond: 0, bSecond: 1),
+        isNotNull,
+      );
+    });
+
+    test('recusa quando os dois têm o mesmo estado no segundo dia', () {
+      expect(
+        ScheduleEngine.validateExchangeStates(aFirst: 1, bFirst: 0, aSecond: 0, bSecond: 0),
+        isNotNull,
+      );
+    });
+
+    test('recusa quando a mesma pessoa folga nos dois dias (não é uma troca)', () {
+      expect(
+        ScheduleEngine.validateExchangeStates(aFirst: 1, bFirst: 0, aSecond: 1, bSecond: 0),
+        isNotNull,
+      );
+    });
+  });
+
+  group('ScheduleEngine.weekKeepsFiveDays', () {
+    test('semana completa exige exatamente cinco dias de trabalho', () {
+      expect(ScheduleEngine.weekKeepsFiveDays(workedDays: 5, storedDays: 7), isTrue);
+      expect(ScheduleEngine.weekKeepsFiveDays(workedDays: 4, storedDays: 7), isFalse);
+      expect(ScheduleEngine.weekKeepsFiveDays(workedDays: 6, storedDays: 7), isFalse);
+    });
+
+    test('semana parcial aceita no máximo cinco dias', () {
+      expect(ScheduleEngine.weekKeepsFiveDays(workedDays: 2, storedDays: 3), isTrue);
+      expect(ScheduleEngine.weekKeepsFiveDays(workedDays: 6, storedDays: 6), isFalse);
+    });
+
+    test('trocar apenas um dia quebra o 5×2 de quem entra e de quem sai', () {
+      // Regressão: a troca antiga invertia um único dia, deixando A com 4 e B com 6.
+      expect(ScheduleEngine.weekKeepsFiveDays(workedDays: 4, storedDays: 7), isFalse);
+      expect(ScheduleEngine.weekKeepsFiveDays(workedDays: 6, storedDays: 7), isFalse);
+    });
+
+    test('trocar dois dias na mesma semana mantém cinco dias para os dois', () {
+      // A folga sáb/dom e B folga seg/ter. B assume o sábado de A e A assume a segunda de B.
+      final a = {'seg', 'ter', 'qua', 'qui', 'sex'}..remove('seg');
+      final b = {'qua', 'qui', 'sex', 'sab', 'dom'}..remove('sab');
+      a.add('sab');
+      b.add('seg');
+      expect(ScheduleEngine.weekKeepsFiveDays(workedDays: a.length, storedDays: 7), isTrue);
+      expect(ScheduleEngine.weekKeepsFiveDays(workedDays: b.length, storedDays: 7), isTrue);
+    });
+  });
+
   group('Período mensal', () {
     test('14/12/2026 termina em 13/01/2027 (31 dias)', () {
       final start = ScheduleEngine.defaultPlanStart;

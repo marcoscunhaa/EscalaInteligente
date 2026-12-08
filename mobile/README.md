@@ -7,7 +7,7 @@ Aplicativo Flutter/Dart para Android e iOS, reconstruído a partir dos recursos 
 - Função, loja, um ou dois períodos de horário e meta semanal individual.
 - Configuração dos dias de funcionamento.
 - Geração mensal 5×2 com rodízio de folgas: 1 mês a partir de 14/12/2026 (14/12 a 13/01), data de início ajustável na aba Escala. Ao tocar em um funcionário abre o calendário completo do mês.
-- Trocas entre funcionários da mesma loja, com validação de cinco dias e seis dias consecutivos.
+- Trocas de folga entre funcionários da mesma loja em dois dias da mesma semana, com validação de cinco dias e seis dias consecutivos.
 - SQLite local com inicialização automática.
 
 ## Pasta local

@@ -217,38 +217,97 @@ class ScheduleEngine {
     return warnings;
   }
 
-  static Future<String?> swap(Database db, int a, int b, DateTime date) async {
-    if (a == b) return 'Selecione duas pessoas diferentes.';
-    return db.transaction((tx) async {
-      final people = await tx.query('employees', where: 'id IN (?,?)', whereArgs: [a, b]);
-      if (people.length != 2) return 'Funcionário não encontrado.';
-      if (people[0]['store'] != people[1]['store']) return 'A troca só pode ocorrer entre pessoas da mesma loja.';
-      final day = iso(date);
-      final rows = await tx.query('assignments', where: 'employee_id IN (?,?) AND work_date=?', whereArgs: [a, b, day]);
-      if (rows.length != 2) return 'Gere a escala do mês antes da troca.';
-      final wa = rows.firstWhere((r) => r['employee_id'] == a)['worked'] as int;
-      final wb = rows.firstWhere((r) => r['employee_id'] == b)['worked'] as int;
-      if (wa == wb) return 'Um funcionário precisa trabalhar e o outro estar de folga.';
-      await tx.update('assignments', {'worked': wb}, where: 'employee_id=? AND work_date=?', whereArgs: [a, day]);
-      await tx.update('assignments', {'worked': wa}, where: 'employee_id=? AND work_date=?', whereArgs: [b, day]);
-
-      for (final id in [a, b]) {
-        final monday = mondayOf(date), sunday = monday.add(const Duration(days: 6));
-        final week = await tx.query('assignments', columns: ['work_date'],
-          where: 'employee_id=? AND work_date BETWEEN ? AND ? AND worked=1', whereArgs: [id, iso(monday), iso(sunday)]);
-        final all = await tx.query('assignments', columns: ['work_date'],
-          where: 'employee_id=? AND worked=1', whereArgs: [id]);
-        final stored = await tx.query('assignments', columns: ['work_date'],
-          where: 'employee_id=? AND work_date BETWEEN ? AND ?', whereArgs: [id, iso(monday), iso(sunday)]);
-        // Semana completa: exatamente 5 dias; semana parcial (fim do mês): no máximo 5.
-        final weekBroken = stored.length >= 7 ? week.length != 5 : week.length > 5;
-        if (weekBroken || sixDayViolation(all.map((r) => r['work_date'] as String).toList()) != null) {
-          await tx.update('assignments', {'worked': wa}, where: 'employee_id=? AND work_date=?', whereArgs: [a, day]);
-          await tx.update('assignments', {'worked': wb}, where: 'employee_id=? AND work_date=?', whereArgs: [b, day]);
-          return 'Troca bloqueada: quebraria o 5×2 ou criaria seis dias consecutivos.';
-        }
-      }
-      return null;
-    });
+  /// Valida os estados (1 = trabalha, 0 = folga) de A e B nos dois dias da troca.
+  /// Em [firstDay] uma pessoa trabalha e a outra folga; em [secondDay] é o contrário,
+  /// ou seja, quem folga num dia trabalha no outro. Retorna a mensagem de erro ou null.
+  static String? validateExchangeStates({
+    required int aFirst,
+    required int bFirst,
+    required int aSecond,
+    required int bSecond,
+  }) {
+    if (aFirst == bFirst) return 'No primeiro dia, uma pessoa precisa trabalhar e a outra estar de folga.';
+    if (aSecond == bSecond) return 'No segundo dia, uma pessoa precisa trabalhar e a outra estar de folga.';
+    if (aFirst == aSecond) {
+      return 'Quem folga em um dia precisa trabalhar no outro. Escolha dois dias em que as folgas se alternam.';
+    }
+    return null;
   }
+
+  /// Semana completa (7 dias gravados): exatamente 5 dias de trabalho.
+  /// Semana parcial (início/fim do período): no máximo 5.
+  static bool weekKeepsFiveDays({required int workedDays, required int storedDays}) =>
+      storedDays >= 7 ? workedDays == 5 : workedDays <= 5;
+
+  /// Troca de folga entre duas pessoas da mesma loja, sempre em DOIS dias da mesma
+  /// semana: em [firstDay] uma trabalha e a outra folga, e em [secondDay] acontece o
+  /// contrário. Assim cada pessoa continua com cinco dias de trabalho na semana.
+  /// Retorna null quando a troca foi aplicada, ou a mensagem do motivo da recusa
+  /// (nesse caso nada é alterado).
+  static Future<String?> swap(Database db, int a, int b, DateTime firstDay, DateTime secondDay) async {
+    if (a == b) return 'Selecione duas pessoas diferentes.';
+    final x = DateTime(firstDay.year, firstDay.month, firstDay.day);
+    final y = DateTime(secondDay.year, secondDay.month, secondDay.day);
+    final dayX = iso(x), dayY = iso(y);
+    if (dayX == dayY) return 'Escolha dois dias diferentes para a troca.';
+    if (iso(mondayOf(x)) != iso(mondayOf(y))) {
+      return 'Os dois dias da troca precisam estar na mesma semana (segunda a domingo).';
+    }
+    try {
+      await db.transaction((tx) async {
+        final people = await tx.query('employees', where: 'id IN (?,?)', whereArgs: [a, b]);
+        if (people.length != 2) throw _SwapRejected('Funcionário não encontrado.');
+        if (people[0]['store'] != people[1]['store']) {
+          throw _SwapRejected('A troca só pode ocorrer entre pessoas da mesma loja.');
+        }
+        String nameOf(int id) => people.firstWhere((p) => p['id'] == id)['name'] as String;
+
+        final rows = await tx.query('assignments',
+          where: 'employee_id IN (?,?) AND work_date IN (?,?)', whereArgs: [a, b, dayX, dayY]);
+        if (rows.length != 4) throw _SwapRejected('Gere a escala do mês antes da troca.');
+        int worked(int id, String day) =>
+          rows.firstWhere((r) => r['employee_id'] == id && r['work_date'] == day)['worked'] as int;
+
+        final problem = validateExchangeStates(
+          aFirst: worked(a, dayX), bFirst: worked(b, dayX),
+          aSecond: worked(a, dayY), bSecond: worked(b, dayY),
+        );
+        if (problem != null) throw _SwapRejected(problem);
+
+        for (final id in [a, b]) {
+          for (final day in [dayX, dayY]) {
+            await tx.update('assignments', {'worked': 1 - worked(id, day)},
+              where: 'employee_id=? AND work_date=?', whereArgs: [id, day]);
+          }
+        }
+
+        // Rede de segurança: confere o resultado final. Se algo falhar, a exceção
+        // desfaz a transação inteira e nenhuma alteração é gravada.
+        final monday = mondayOf(x), sunday = monday.add(const Duration(days: 6));
+        for (final id in [a, b]) {
+          final week = await tx.query('assignments', columns: ['work_date'],
+            where: 'employee_id=? AND work_date BETWEEN ? AND ? AND worked=1', whereArgs: [id, iso(monday), iso(sunday)]);
+          final stored = await tx.query('assignments', columns: ['work_date'],
+            where: 'employee_id=? AND work_date BETWEEN ? AND ?', whereArgs: [id, iso(monday), iso(sunday)]);
+          if (!weekKeepsFiveDays(workedDays: week.length, storedDays: stored.length)) {
+            throw _SwapRejected('Troca bloqueada: ${nameOf(id)} deixaria de ter cinco dias de trabalho na semana (5×2).');
+          }
+          final all = await tx.query('assignments', columns: ['work_date'],
+            where: 'employee_id=? AND worked=1', whereArgs: [id]);
+          if (sixDayViolation(all.map((r) => r['work_date'] as String).toList()) != null) {
+            throw _SwapRejected('Troca bloqueada: ${nameOf(id)} ficaria com seis dias seguidos de trabalho.');
+          }
+        }
+      });
+      return null;
+    } on _SwapRejected catch (e) {
+      return e.message;
+    }
+  }
+}
+
+/// Recusa de uma troca: lançada dentro da transação para desfazer qualquer alteração.
+class _SwapRejected implements Exception {
+  _SwapRejected(this.message);
+  final String message;
 }

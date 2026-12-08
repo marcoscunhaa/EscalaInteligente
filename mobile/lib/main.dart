@@ -481,6 +481,15 @@ class _HomePageState extends State<HomePage> {
     int a = employees.first['id'] as int,
         b = employees.last['id'] as int,
         day = 0;
+    // O segundo dia da troca precisa estar na mesma semana do primeiro (5×2 semanal).
+    List<int> sameWeek(int i) => [
+          for (var j = 0; j < period.length; j++)
+            if (j != i &&
+                iso(ScheduleEngine.mondayOf(period[j])) ==
+                    iso(ScheduleEngine.mondayOf(period[i])))
+              j
+        ];
+    int? day2 = sameWeek(day).firstOrNull;
     final reason = TextEditingController();
     await showDialog<void>(
       context: context,
@@ -507,7 +516,7 @@ class _HomePageState extends State<HomePage> {
           content: SingleChildScrollView(
             child: Column(mainAxisSize: MainAxisSize.min, children: [
               const Text(
-                'Escolha duas pessoas da mesma loja. Uma deve estar escalada para trabalhar e a outra de folga.',
+                'Escolha duas pessoas da mesma loja e dois dias da mesma semana. Em um dia uma trabalha e a outra folga; no outro dia é o contrário. Assim cada uma mantém seus cinco dias de trabalho.',
                 style: TextStyle(
                     fontSize: 12.5, color: AppColors.muted, height: 1.4),
               ),
@@ -547,14 +556,37 @@ class _HomePageState extends State<HomePage> {
                 isExpanded: true,
                 dropdownColor: Colors.white,
                 borderRadius: BorderRadius.circular(14),
-                decoration: const InputDecoration(labelText: 'Data da troca'),
+                decoration: const InputDecoration(labelText: 'Primeiro dia'),
                 items: List.generate(
                     period.length,
                     (i) => DropdownMenuItem(
                         value: i,
                         child: Text(
                             '${dayNames[period[i].weekday - 1]} · ${dateLabel(period[i])}'))),
-                onChanged: (v) => setDialog(() => day = v!),
+                onChanged: (v) => setDialog(() {
+                  day = v!;
+                  final options = sameWeek(day);
+                  if (day2 == null || !options.contains(day2)) {
+                    day2 = options.firstOrNull;
+                  }
+                }),
+              ),
+              const SizedBox(height: 10),
+              DropdownButtonFormField<int>(
+                key: ValueKey('swap-day2-$day'),
+                value: day2,
+                isExpanded: true,
+                dropdownColor: Colors.white,
+                borderRadius: BorderRadius.circular(14),
+                decoration: const InputDecoration(
+                    labelText: 'Segundo dia (mesma semana)'),
+                items: sameWeek(day)
+                    .map((i) => DropdownMenuItem(
+                        value: i,
+                        child: Text(
+                            '${dayNames[period[i].weekday - 1]} · ${dateLabel(period[i])}')))
+                    .toList(),
+                onChanged: (v) => setDialog(() => day2 = v!),
               ),
               const SizedBox(height: 12),
               TextField(
@@ -581,12 +613,18 @@ class _HomePageState extends State<HomePage> {
                   message('Escolha dois funcionários diferentes.');
                   return;
                 }
+                final secondDay = day2;
+                if (secondDay == null) {
+                  message('Esse dia não tem outro dia na mesma semana do período. Escolha outro primeiro dia.');
+                  return;
+                }
                 if (reason.text.trim().length < 4) {
                   message('Informe o motivo da troca.');
                   return;
                 }
                 final db = await LocalDatabase.instance.database;
-                final result = await ScheduleEngine.swap(db, a, b, period[day]);
+                final result = await ScheduleEngine.swap(
+                    db, a, b, period[day], period[secondDay]);
                 if (result != null) {
                   if (ctx.mounted) Navigator.pop(ctx);
                   message(result);
@@ -596,6 +634,7 @@ class _HomePageState extends State<HomePage> {
                   'employee_a_id': a,
                   'employee_b_id': b,
                   'work_date': iso(period[day]),
+                  'work_date_b': iso(period[secondDay]),
                   'reason': reason.text.trim(),
                   'created_at': DateTime.now().toIso8601String(),
                 });
@@ -677,6 +716,8 @@ class _HomePageState extends State<HomePage> {
                             final log = swapLogs[i];
                             final date =
                                 DateTime.tryParse(log['work_date'] as String? ?? '');
+                            final dateB = DateTime.tryParse(
+                                log['work_date_b'] as String? ?? '');
                             final created = DateTime.tryParse(
                                 log['created_at'] as String? ?? '');
                             return SoftCard(
@@ -693,7 +734,9 @@ class _HomePageState extends State<HomePage> {
                                       child: Text(
                                         date == null
                                             ? 'Data indisponível'
-                                            : dateLabel(date),
+                                            : dateB == null
+                                                ? dateLabel(date)
+                                                : '${dateLabel(date)}  ⇄  ${dateLabel(dateB)}',
                                         style: const TextStyle(
                                           fontWeight: FontWeight.w800,
                                           color: AppColors.ink,

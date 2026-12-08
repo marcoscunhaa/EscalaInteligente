@@ -17,7 +17,7 @@ class LocalDatabase {
     dataDirectory = folder.path;
     _db = await openDatabase(
       p.join(folder.path, 'escala.db'),
-      version: 3,
+      version: 4,
       onConfigure: (db) async => db.execute('PRAGMA foreign_keys = ON'),
       onCreate: (db, version) async {
         await db.execute('CREATE TABLE employees(id INTEGER PRIMARY KEY AUTOINCREMENT,name TEXT NOT NULL,role TEXT NOT NULL,store TEXT NOT NULL,shift1_start TEXT NOT NULL,shift1_end TEXT NOT NULL,shift2_start TEXT,shift2_end TEXT,target_hours REAL NOT NULL DEFAULT 42,active INTEGER NOT NULL DEFAULT 1)');
@@ -34,6 +34,13 @@ class LocalDatabase {
         if (oldVersion < 3) {
           await db.execute('ALTER TABLE settings ADD COLUMN min_staff_per_day INTEGER NOT NULL DEFAULT 1');
         }
+        if (oldVersion < 4) {
+          // A troca de folga agora envolve dois dias; guarda o segundo no histórico.
+          final columns = await db.rawQuery('PRAGMA table_info(swap_logs)');
+          if (!columns.any((c) => c['name'] == 'work_date_b')) {
+            await db.execute('ALTER TABLE swap_logs ADD COLUMN work_date_b TEXT');
+          }
+        }
       },
     );
     return _db!;
@@ -46,6 +53,7 @@ class LocalDatabase {
         employee_a_id INTEGER NOT NULL,
         employee_b_id INTEGER NOT NULL,
         work_date TEXT NOT NULL,
+        work_date_b TEXT,
         reason TEXT NOT NULL,
         created_at TEXT NOT NULL
       )
