@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:printing/printing.dart';
 import 'package:sqflite/sqflite.dart' show ConflictAlgorithm;
 import 'data/local_database.dart';
@@ -20,6 +21,9 @@ class EscalaApp extends StatelessWidget {
   Widget build(BuildContext context) => MaterialApp(
         title: 'Jornada 5x2',
         debugShowCheckedModeBanner: false,
+        locale: const Locale('pt', 'BR'),
+        supportedLocales: const [Locale('pt', 'BR')],
+        localizationsDelegates: GlobalMaterialLocalizations.delegates,
         theme: AppTheme.light(),
         home: const HomePage(),
       );
