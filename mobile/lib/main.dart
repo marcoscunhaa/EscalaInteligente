@@ -1751,7 +1751,12 @@ class _HomePageState extends State<HomePage> {
               ]),
             ),
           Wrap(spacing: 7, runSpacing: 7, children: [
-            timeChip(Icons.schedule_rounded, AppColors.blue600, plan.periods.map(clock).join('  ·  ')),
+            for (var i = 0; i < plan.periods.length; i++)
+              timeChip(
+                i == 0 ? Icons.wb_sunny_outlined : Icons.wb_cloudy_outlined,
+                i == 0 ? AppColors.blue600 : AppColors.teal600,
+                clock(plan.periods[i]),
+              ),
             if (plan.hasHalfDay)
               timeChip(Icons.timelapse_rounded, AppColors.gold600, clock(plan.halfPeriod!)),
           ]),
