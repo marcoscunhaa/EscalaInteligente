@@ -1727,9 +1727,7 @@ class _HomePageState extends State<HomePage> {
     // Resumo visual: a rotina principal em destaque e exceções em uma linha.
     Widget planBlock(ShiftPlan plan, {required bool showLabel, required bool first}) {
       String clock(String range) => range.replaceFirst(' - ', ' – ');
-      final halfDayName = plan.halfWeekdays.isEmpty
-          ? 'Meio período'
-          : plan.halfWeekdays.map((d) => dayNames[d]).join(' / ');
+      final halfDayName = 'Rotina com meio período';
       final extra = plan.adjustmentMinutes;
       return Padding(
         padding: EdgeInsets.only(top: first ? 0 : 12),
