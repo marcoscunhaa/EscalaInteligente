@@ -319,7 +319,6 @@ class ScheduleEngine {
         final storePeople = entry.value;
         final minimum = minStaffFor(store, minStaffByStore, minStaffPerDay);
         final maxOffPerDay = storePeople.length - minimum;
-        final offCounts = List<int>.filled(7, 0);
         final candidatesByEmployee = <Map<String, Object?>>[];
 
         for (var index = 0; index < storePeople.length; index++) {
