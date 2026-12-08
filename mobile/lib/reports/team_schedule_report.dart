@@ -72,6 +72,7 @@ class TeamMember {
     required this.dailyMinutes,
     required this.adjusted,
     this.totalMinutes,
+    this.plans = const [],
   });
 
   final String name;
@@ -92,6 +93,10 @@ class TeamMember {
   /// Total de minutos do período já considerando dias de meio período (cada
   /// semana tem dias inteiros de duração diferente). Nulo = dias × [dailyMinutes].
   final int? totalMinutes;
+
+  /// Horários de cada tipo de semana da escala (normal, com meio período...), já com
+  /// os minutos exatos de ajuste. Vazio = usar só [shiftPeriods] e [dailyMinutes].
+  final List<ShiftPlan> plans;
 
   int get workedDays => states.where((s) => s == 1).length;
   int get offDays => states.where((s) => s == 0).length;
@@ -159,6 +164,13 @@ class TeamScheduleData {
         states: [for (final d in isoDays) dates?[d]],
         dailyMinutes: shift['daily_minutes'] as int,
         adjusted: (shift['adjustment_minutes'] as int) != 0,
+        plans: ScheduleEngine.shiftPlans(
+            e,
+            {
+              for (final d in isoDays)
+                if (dates?[d] != null) d: dates![d]!
+            },
+            halfDays),
         totalMinutes: halfDays.isEmpty
             ? null
             : ScheduleEngine.monthMinutes(
@@ -257,13 +269,15 @@ pw.Widget _memberPage(
       _hero(d, m),
       pw.SizedBox(height: 16),
       _statsRow(m),
-      pw.SizedBox(height: 22),
+      pw.SizedBox(height: 16),
       _sectionLabel('CALENDÁRIO DO PERÍODO'),
       pw.SizedBox(height: 8),
-      _calendar(d, m),
-      pw.SizedBox(height: 12),
+      _calendar(d, m, density: _density(m)),
+      pw.SizedBox(height: 10),
       _legend(m),
-      pw.SizedBox(height: 20),
+      pw.SizedBox(height: 14),
+      _plansSection(m),
+      pw.SizedBox(height: 14),
       _daysOff(d, m),
       pw.Spacer(),
       _footer(d, number, total),
@@ -483,7 +497,7 @@ pw.Widget _shiftTile(TeamMember m) {
   return _tileFrame(accent: _C.navy700, children: [
     _tileLabel('HORÁRIO'),
     pw.SizedBox(height: 5),
-    for (final p in m.shiftPeriods)
+    for (final p in (m.plans.isEmpty ? m.shiftPeriods : m.plans.first.periods))
       pw.Text(
         p,
         style: pw.TextStyle(
@@ -494,10 +508,74 @@ pw.Widget _shiftTile(TeamMember m) {
       ),
     pw.SizedBox(height: 2),
     pw.Text(
-      '${_dur(m.dailyMinutes)} por dia',
+      '${_dur(m.plans.isEmpty ? m.dailyMinutes : m.plans.first.dailyMinutes)} por dia',
       style: pw.TextStyle(fontSize: 7.5, color: _C.muted),
     ),
   ]);
+}
+
+/// 0 = normal, 1 = dois tipos de semana, 2 = três ou mais (a página precisa de mais espaço).
+int _density(TeamMember m) => m.plans.length >= 3 ? 2 : (m.plans.length == 2 ? 1 : 0);
+
+// ---- Horários da jornada ---------------------------------------------------------------
+
+/// Horário de cada tipo de semana com os minutos exatos que entram na rotina:
+/// dia inteiro, dia de meio período e o ajuste (intervalo reduzido / saída estendida).
+pw.Widget _plansSection(TeamMember m) {
+  final plans = m.plans;
+  if (plans.isEmpty) return pw.SizedBox();
+  pw.Widget planRow(ShiftPlan p) {
+    final weeks = p.weeks == 0
+        ? ''
+        : '  |  ${p.weeks} ${p.weeks == 1 ? 'semana' : 'semanas'}';
+    final times = '${p.hasHalfDay ? 'Dia inteiro' : 'Horário'}: ${p.periods.join('   ')}'
+        '  (${_dur(p.dailyMinutes)} por dia)'
+        '${p.hasHalfDay ? '     Meio período: ${p.halfPeriod} (${_dur(p.halfMinutes!)})' : ''}';
+    return pw.Container(
+      margin: const pw.EdgeInsets.only(bottom: 4),
+      padding: const pw.EdgeInsets.fromLTRB(10, 5, 10, 5),
+      decoration: pw.BoxDecoration(
+        color: _C.field,
+        borderRadius: pw.BorderRadius.circular(6),
+        border: pw.Border.all(color: _C.line, width: 0.6),
+      ),
+      child: pw.Column(
+        crossAxisAlignment: pw.CrossAxisAlignment.start,
+        children: [
+          pw.Text(
+            '${p.label}$weeks',
+            style: pw.TextStyle(
+              fontSize: 8.5,
+              fontWeight: pw.FontWeight.bold,
+              color: _C.navy800,
+            ),
+          ),
+          pw.SizedBox(height: 2),
+          pw.Text(times, style: pw.TextStyle(fontSize: 8, color: _C.ink)),
+          if (p.note != null) ...[
+            pw.SizedBox(height: 2),
+            pw.Text(
+              p.note!,
+              style: pw.TextStyle(
+                fontSize: 7.5,
+                fontWeight: pw.FontWeight.bold,
+                color: _C.teal600,
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  return pw.Column(
+    crossAxisAlignment: pw.CrossAxisAlignment.stretch,
+    children: [
+      _sectionLabel('HORÁRIOS DA JORNADA'),
+      pw.SizedBox(height: 8),
+      for (final p in plans) planRow(p),
+    ],
+  );
 }
 
 // ---- Calendário -------------------------------------------------------------------
@@ -535,11 +613,13 @@ pw.Widget _sectionLabel(String text, {String? trailing}) {
   ]);
 }
 
-pw.Widget _calendar(TeamScheduleData d, TeamMember m) {
+pw.Widget _calendar(TeamScheduleData d, TeamMember m, {int density = 0}) {
   // A semana começa na segunda-feira; os espaços antes do primeiro dia ficam em branco.
   final lead = d.days.first.weekday - 1;
   final rows = ((lead + d.days.length) / 7).ceil();
-  final cellHeight = rows >= 6 ? 48.0 : 58.0;
+  // Com mais de um tipo de semana a página ganha linhas de horário; as células encolhem.
+  final cellHeight = (rows >= 6 ? 48.0 : 58.0) -
+      (density == 1 ? (rows >= 6 ? 4.0 : 8.0) : density >= 2 ? (rows >= 6 ? 8.0 : 14.0) : 0.0);
 
   pw.Widget cell(int slot) {
     final i = slot - lead;

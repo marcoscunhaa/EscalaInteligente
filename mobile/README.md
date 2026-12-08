@@ -8,6 +8,7 @@ Aplicativo Flutter/Dart para Android e iOS, reconstruído a partir dos recursos 
 - Configuração dos dias de funcionamento.
 - Mínimo de pessoas trabalhando definido por equipe (loja): cada equipe tem o seu número.
 - Sábado e domingo podem ser marcados como dia normal ou meio período. Quem trabalha em meio período faz metade da jornada nesse dia, os demais dias da semana ficam mais longos para fechar a meta de horas, a escala continua 5×2 e combinações que passariam de 10 horas em um dia são evitadas.
+- O horário de cada funcionário mostra os minutos exatos de ajuste de cada tipo de semana (normal e com meio período): primeiro encurta o intervalo, só o que passa de 1 h, e o restante vai para a saída. O mesmo aparece no PDF da equipe.
 - Geração mensal 5×2 com rodízio de folgas: 1 mês a partir de 14/12/2026 (14/12 a 13/01), data de início ajustável na aba Escala. Ao tocar em um funcionário abre o calendário completo do mês.
 - Trocas de folga entre funcionários da mesma loja em dois dias da mesma semana, com validação de cinco dias e seis dias consecutivos.
 - SQLite local com inicialização automática.

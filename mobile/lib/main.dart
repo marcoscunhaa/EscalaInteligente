@@ -59,6 +59,21 @@ class _HomePageState extends State<HomePage> {
   List<DateTime> get period => ScheduleEngine.periodDays(planStart);
   DateTime get monday => ScheduleEngine.mondayOf(planStart);
   String iso(DateTime d) => ScheduleEngine.iso(d);
+  /// Duração em minutos no formato "8h24" ou "9h".
+  String durLabel(int minutes) =>
+      minutes % 60 == 0 ? '${minutes ~/ 60}h' : '${minutes ~/ 60}h${(minutes % 60).toString().padLeft(2, '0')}';
+
+  /// Horários do funcionário para cada tipo de semana da escala (normal, com meio período...).
+  List<ShiftPlan> shiftPlansFor(Map<String, Object?> e, List<DateTime> days, List<int?> states) =>
+      ScheduleEngine.shiftPlans(
+        e,
+        {
+          for (var i = 0; i < days.length; i++)
+            if (states[i] != null) iso(days[i]): states[i]!
+        },
+        ScheduleEngine.effectiveHalfDays(halfDays, openDays),
+      );
+
   String dateLabel(DateTime d) =>
       '${d.day.toString().padLeft(2, '0')}.${d.month.toString().padLeft(2, '0')}.${d.year}';
   String shortDate(DateTime d) =>
@@ -1316,7 +1331,7 @@ class _HomePageState extends State<HomePage> {
     final byIso = {for (var i = 0; i < days.length; i++) iso(days[i]): states[i]};
     final work = states.where((v) => v == 1).length;
     final off = states.where((v) => v == 0).length;
-    final shift = ScheduleEngine.effectiveShift(e);
+    final plans = shiftPlansFor(e, days, states);
     final hours = ScheduleEngine.monthMinutes(
             (e['target_hours'] as num?)?.toInt() ?? 42,
             {
@@ -1407,9 +1422,12 @@ class _HomePageState extends State<HomePage> {
                   tone: Tone.success, icon: Icons.check_circle_outline_rounded),
               StatusPill('$off folgas', icon: Icons.coffee_rounded),
               StatusPill('${hours.toStringAsFixed(0)} h no mês', icon: Icons.schedule_rounded),
-              StatusPill('${shift['start1']}–${shift['end1']}'
-                  '${shift['start2'] == null ? '' : '  ${shift['start2']}–${shift['end2']}'}',
-                  icon: Icons.wb_sunny_outlined),
+              for (final plan in plans)
+                StatusPill(
+                    '${plans.length > 1 ? '${plan.label}: ' : ''}'
+                    '${plan.periods.map((p) => p.replaceFirst(' - ', '–')).join('  ')}'
+                    '${plan.hasHalfDay ? ' · meio período ${plan.halfPeriod!.replaceFirst(' - ', '–')}' : ''}',
+                    icon: plan.hasHalfDay ? Icons.timelapse_rounded : Icons.wb_sunny_outlined),
             ]),
             const SizedBox(height: 18),
             if (!states.any((v) => v != null))
@@ -1652,14 +1670,8 @@ class _HomePageState extends State<HomePage> {
     final count = states.where((v) => v == 1).length;
     final offCount = states.where((v) => v == 0).length;
     final hasPlan = states.any((v) => v != null);
-    final shift = ScheduleEngine.effectiveShift(e);
-    final firstTime = '${shift['start1']} – ${shift['end1']}';
-    final secondTime =
-        shift['start2'] == null ? '' : '${shift['start2']} – ${shift['end2']}';
-    final target = shift['target_hours'] as int;
-    final delta = shift['adjustment_minutes'] as int;
-    final lunch = shift['lunch_reduction'] as int;
-    final extension = shift['end_extension'] as int;
+    final target = (e['target_hours'] as num?)?.toInt() ?? 42;
+    final plans = shiftPlansFor(e, days, states);
 
     Widget timeChip(IconData icon, Color color, String text) => Container(
           padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 9),
@@ -1681,6 +1693,71 @@ class _HomePageState extends State<HomePage> {
             ),
           ]),
         );
+
+    // Um bloco por tipo de semana: horários do dia inteiro, do meio período (se houver)
+    // e o aviso com os minutos exatos de ajuste.
+    Widget planBlock(ShiftPlan plan, {required bool showLabel, required bool first}) {
+      String clock(String range) => range.replaceFirst(' - ', ' – ');
+      return Padding(
+        padding: EdgeInsets.only(top: first ? 0 : 14),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          if (showLabel)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Text(
+                plan.weeks > 0
+                    ? '${plan.label} · ${plan.weeks} ${plan.weeks == 1 ? 'semana' : 'semanas'}'
+                    : plan.label,
+                style: const TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w800,
+                  color: AppColors.blue600,
+                ),
+              ),
+            ),
+          Wrap(spacing: 8, runSpacing: 8, children: [
+            timeChip(Icons.wb_sunny_outlined, AppColors.blue600, clock(plan.periods.first)),
+            if (plan.periods.length > 1)
+              timeChip(Icons.wb_cloudy_outlined, AppColors.teal600, clock(plan.periods.last)),
+          ]),
+          if (plan.hasHalfDay) ...[
+            const SizedBox(height: 6),
+            Text(
+              'Dia inteiro: ${durLabel(plan.dailyMinutes)}',
+              style: const TextStyle(fontSize: 11.5, color: AppColors.muted, fontWeight: FontWeight.w600),
+            ),
+            const SizedBox(height: 6),
+            timeChip(
+              Icons.timelapse_rounded,
+              AppColors.gold600,
+              'Meio período: ${clock(plan.halfPeriod!)} (${durLabel(plan.halfMinutes!)})',
+            ),
+          ],
+          if (plan.note != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 11),
+              child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                const Padding(
+                  padding: EdgeInsets.only(top: 1),
+                  child: Icon(Icons.auto_awesome_rounded, size: 14, color: AppColors.teal600),
+                ),
+                const SizedBox(width: 7),
+                Expanded(
+                  child: Text(
+                    plan.note!,
+                    style: const TextStyle(
+                      fontSize: 11.5,
+                      color: AppColors.teal600,
+                      fontWeight: FontWeight.w700,
+                      height: 1.35,
+                    ),
+                  ),
+                ),
+              ]),
+            ),
+        ]),
+      );
+    }
 
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
@@ -1749,38 +1826,8 @@ class _HomePageState extends State<HomePage> {
               StatusPill('$target h / semana'),
             ]),
             const SizedBox(height: 11),
-            Wrap(spacing: 8, runSpacing: 8, children: [
-              timeChip(Icons.wb_sunny_outlined, AppColors.blue600, firstTime),
-              if (secondTime.isNotEmpty)
-                timeChip(Icons.wb_cloudy_outlined, AppColors.teal600, secondTime),
-            ]),
-            if (delta != 0)
-              Padding(
-                padding: const EdgeInsets.only(top: 11),
-                child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  const Padding(
-                    padding: EdgeInsets.only(top: 1),
-                    child: Icon(Icons.auto_awesome_rounded,
-                        size: 14, color: AppColors.teal600),
-                  ),
-                  const SizedBox(width: 7),
-                  Expanded(
-                    child: Text(
-                      lunch > 0
-                          ? 'Intervalo reduzido em $lunch min para completar a meta.'
-                          : extension > 0
-                              ? 'Saída estendida em $extension min para completar a meta.'
-                              : 'Horário ajustado para fechar a carga semanal.',
-                      style: const TextStyle(
-                        fontSize: 11.5,
-                        color: AppColors.teal600,
-                        fontWeight: FontWeight.w700,
-                        height: 1.35,
-                      ),
-                    ),
-                  ),
-                ]),
-              ),
+            for (var i = 0; i < plans.length; i++)
+              planBlock(plans[i], showLabel: plans.length > 1, first: i == 0),
           ]),
         ),
         const SizedBox(height: 12),
