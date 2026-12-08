@@ -135,6 +135,7 @@ class ScheduleEngine {
       note: adjustmentNote(shift),
       halfPeriod: halfShift == null ? null : '${halfShift['start']} - ${halfShift['end']}',
       halfMinutes: halfShift == null ? null : halfShift['minutes'] as int,
+      adjustmentMinutes: shift['adjustment_minutes'] as int,
     );
   }
 
@@ -571,6 +572,7 @@ class ShiftPlan {
     this.note,
     this.halfPeriod,
     this.halfMinutes,
+    this.adjustmentMinutes = 0,
   });
 
   /// Quantos dias de meio período a pessoa trabalha nessas semanas (0, 1 ou 2).
@@ -594,6 +596,9 @@ class ShiftPlan {
   /// Horário do dia de meio período (nulo quando [halfWorked] é 0) e sua duração.
   final String? halfPeriod;
   final int? halfMinutes;
+
+  /// Ajuste diário aplicado para fechar a meta (positivo = acréscimo).
+  final int adjustmentMinutes;
 
   bool get hasHalfDay => halfWorked > 0;
 
