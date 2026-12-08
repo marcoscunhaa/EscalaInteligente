@@ -155,6 +155,41 @@ class ScheduleEngine {
     return offDays.every((day) => !openDays.contains(day) || currentOffCounts[day] < maxOffPerDay);
   }
 
+  /// Escolhe uma combinação de duas folgas por funcionário sem ultrapassar
+  /// a capacidade diária. Usa backtracking para não deixar uma escolha gulosa
+  /// de um funcionário inviabilizar os demais da mesma equipe.
+  static List<Set<int>>? allocateOffDays(
+    List<List<Set<int>>> optionsByEmployee, {
+    required Set<int> openDays,
+    required int maxOffPerDay,
+  }) {
+    final order = List<int>.generate(optionsByEmployee.length, (i) => i)
+      ..sort((a, b) => optionsByEmployee[a].length.compareTo(optionsByEmployee[b].length));
+    final counts = List<int>.filled(7, 0);
+    final selected = List<Set<int>?>.filled(optionsByEmployee.length, null);
+
+    bool search(int position) {
+      if (position == order.length) return true;
+      final employeeIndex = order[position];
+      for (final off in optionsByEmployee[employeeIndex]) {
+        if (!respectsMinimumStaffing(off, counts, maxOffPerDay, openDays)) continue;
+        for (final day in off) {
+          counts[day]++;
+        }
+        selected[employeeIndex] = off;
+        if (search(position + 1)) return true;
+        selected[employeeIndex] = null;
+        for (final day in off) {
+          counts[day]--;
+        }
+      }
+      return false;
+    }
+
+    if (!search(0)) return null;
+    return selected.cast<Set<int>>();
+  }
+
   /// Limite de horas em um único dia de trabalho (8h + 2h de prorrogação, CLT art. 59).
   static const int maxDailyMinutes = 600;
 
@@ -332,54 +367,32 @@ class ScheduleEngine {
           candidatesByEmployee.add({'employee': e, 'options': options});
         }
 
-        // Primeiro resolve quem tem menos combinações possíveis (MRV). Depois
-        // tenta as opções mais justas, voltando atrás se bloquear outro funcionário.
-        candidatesByEmployee.sort((a, b) =>
-            (a['options'] as List).length.compareTo((b['options'] as List).length));
-        final selected = <int, Map<String, Object?>>{};
-
-        int score(Map<String, Object?> option) {
-          final off = option['off'] as Set<int>;
-          final fairness = off.fold<int>(
-            0,
-            (sum, day) => sum + offCounts[day] * 1000,
-          );
-          return (option['base_score'] as int) + fairness;
-        }
-
-        bool allocate(int position) {
-          if (position == candidatesByEmployee.length) return true;
-          final item = candidatesByEmployee[position];
-          final employee = item['employee'] as Map<String, Object?>;
-          final id = employee['id'] as int;
-          final options = List<Map<String, Object?>>.from(
-            item['options'] as List<Map<String, Object?>>,
-          )..sort((a, b) => score(a).compareTo(score(b)));
-
-          for (final option in options) {
-            final off = option['off'] as Set<int>;
-            if (!respectsMinimumStaffing(off, offCounts, maxOffPerDay, openDays)) {
-              continue;
-            }
-            for (final day in off) {
-              offCounts[day]++;
-            }
-            selected[id] = option;
-            if (allocate(position + 1)) return true;
-            selected.remove(id);
-            for (final day in off) {
-              offCounts[day]--;
-            }
-          }
-          return false;
-        }
-
-        if (!allocate(0)) {
+        // Resolve a equipe inteira com backtracking. As opções são ordenadas
+        // para manter a rotação, e a busca retrocede quando uma combinação bloqueia outra.
+        final selectedOffDays = allocateOffDays(
+          candidatesByEmployee
+              .map((item) => (item['options'] as List<Map<String, Object?>>)
+                  .map((option) => option['off'] as Set<int>)
+                  .toList())
+              .toList(),
+          openDays: openDays,
+          maxOffPerDay: maxOffPerDay,
+        );
+        if (selectedOffDays == null) {
           throw StateError(
             'Não foi possível montar uma combinação para a equipe $store '
             'mantendo pelo menos $minimum funcionário(s) trabalhando por dia. '
             'Ajuste as folgas, os dias de funcionamento ou o mínimo da equipe.',
           );
+        }
+
+        final selected = <int, Map<String, Object?>>{};
+        for (var i = 0; i < candidatesByEmployee.length; i++) {
+          final item = candidatesByEmployee[i];
+          final options = item['options'] as List<Map<String, Object?>>;
+          final off = selectedOffDays[i];
+          selected[item['employee']['id'] as int] =
+              options.firstWhere((option) => (option['off'] as Set<int>).containsAll(off));
         }
 
         // Só grava depois de encontrar uma combinação válida para toda a equipe.
