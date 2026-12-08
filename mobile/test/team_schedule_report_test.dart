@@ -46,6 +46,22 @@ void main() {
       expect(teams, ['Centro', 'Shopping']);
     });
 
+    test('com sábado em meio período as horas do mês continuam fechando a meta semanal', () {
+      final days = _days();
+      final data = TeamScheduleData.build(
+        team: 'Centro',
+        days: days,
+        employees: [_employee(1, 'Bruno Lima', 'Vendedor', 'Centro')],
+        // folga segunda e domingo: trabalha de terça a sábado (sábado é meio período)
+        assignments: _assignments(1, {0, 6}, days),
+        halfDays: {5},
+      );
+      final bruno = data.members.single;
+      // 4 semanas completas de 42h + terça e quarta da semana parcial (2 × 8h24).
+      expect(bruno.plannedMinutes, 4 * 2520 + 2 * 504);
+      expect(bruno.plannedMinutes, bruno.workedDays * 504);
+    });
+
     test('filtra a equipe escolhida e calcula dias, folgas e horas', () {
       final days = _days();
       final data = TeamScheduleData.build(
