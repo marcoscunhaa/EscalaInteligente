@@ -155,6 +155,41 @@ class ScheduleEngine {
     return offDays.every((day) => !openDays.contains(day) || currentOffCounts[day] < maxOffPerDay);
   }
 
+  /// Escolhe uma combinação de duas folgas por funcionário sem ultrapassar
+  /// a capacidade diária. Usa backtracking para não deixar uma escolha gulosa
+  /// de um funcionário inviabilizar os demais da mesma equipe.
+  static List<Set<int>>? allocateOffDays(
+    List<List<Set<int>>> optionsByEmployee, {
+    required Set<int> openDays,
+    required int maxOffPerDay,
+  }) {
+    final order = List<int>.generate(optionsByEmployee.length, (i) => i)
+      ..sort((a, b) => optionsByEmployee[a].length.compareTo(optionsByEmployee[b].length));
+    final counts = List<int>.filled(7, 0);
+    final selected = List<Set<int>?>.filled(optionsByEmployee.length, null);
+
+    bool search(int position) {
+      if (position == order.length) return true;
+      final employeeIndex = order[position];
+      for (final off in optionsByEmployee[employeeIndex]) {
+        if (!respectsMinimumStaffing(off, counts, maxOffPerDay, openDays)) continue;
+        for (final day in off) {
+          counts[day]++;
+        }
+        selected[employeeIndex] = off;
+        if (search(position + 1)) return true;
+        selected[employeeIndex] = null;
+        for (final day in off) {
+          counts[day]--;
+        }
+      }
+      return false;
+    }
+
+    if (!search(0)) return null;
+    return [for (final item in selected) item!];
+  }
+
   /// Limite de horas em um único dia de trabalho (8h + 2h de prorrogação, CLT art. 59).
   static const int maxDailyMinutes = 600;
 
@@ -270,69 +305,130 @@ class ScheduleEngine {
 
     {
       final tx = db;
-      final offCountsByStore = <String, List<int>>{};
-      for (var index = 0; index < people.length; index++) {
-        final e = people[index];
-        final id = e['id'] as int;
-        final store = e['store'] as String;
-        final offCounts = offCountsByStore.putIfAbsent(store, () => List.filled(7, 0));
-        final maxOffPerDay = teamSizes[store]! - minStaffFor(store, minStaffByStore, minStaffPerDay);
-        final targetHours = (e['target_hours'] as num?)?.toInt() ?? 42;
-        final options = <Map<String, Object?>>[];
+      // Planeja cada equipe como um conjunto. A seleção antiga era gulosa:
+      // escolhia as folgas de uma pessoa antes de verificar se as demais ainda
+      // teriam uma combinação possível, podendo deixar dias abaixo do mínimo.
+      final peopleByStore = <String, List<Map<String, Object?>>>{};
+      for (final person in people) {
+        final store = person['store'] as String;
+        peopleByStore.putIfAbsent(store, () => []).add(person);
+      }
 
-        final outside = await tx.query('assignments', columns: ['work_date'],
-          where: 'employee_id=? AND worked=1 AND (work_date < ? OR work_date > ?)',
-          whereArgs: [id, iso(monday), iso(monday.add(const Duration(days: 6)))]);
-        final outsideDates = outside.map((r) => r['work_date'] as String).toList();
+      for (final entry in peopleByStore.entries) {
+        final store = entry.key;
+        final storePeople = entry.value;
+        final minimum = minStaffFor(store, minStaffByStore, minStaffPerDay);
+        final maxOffPerDay = storePeople.length - minimum;
+        final candidatesByEmployee = <Map<String, Object?>>[];
 
-        for (var a = 0; a < 7; a++) {
-          for (var b = a + 1; b < 7; b++) {
-            final off = {a, b};
-            final work = List.generate(7, (i) => i).where((i) => !off.contains(i)).toSet();
-            if (work.length != 5 || work.any((day) => !openDays.contains(day))) continue;
-            if (!respectsMinimumStaffing(off, offCounts, maxOffPerDay, openDays)) continue;
-            // Meio período: cada dia de meio período trabalhado vale 0,5 dia, então os
-            // dias inteiros da semana ficam mais longos para fechar a meta semanal.
-            if (!withinDailyLimit(targetHours, work.where(halfSet.contains).length)) continue;
-            final dates = List.generate(7, (i) => monday.add(Duration(days: i)))
-              .where((d) => work.contains(d.weekday - 1)).map(iso).toList();
-            if (sixDayViolation([...outsideDates, ...dates]) != null) continue;
-            final priorityPenalty = off.where(priorityDays.contains).length * 100000;
-            final fairnessPenalty = off.fold<int>(0, (sum, day) => sum + offCounts[day] * 1000);
-            final rotation = (a + b + index + weekIndex.abs()) % 7;
-            options.add({'off': off, 'dates': dates, 'score': priorityPenalty + fairnessPenalty + rotation});
+        for (var index = 0; index < storePeople.length; index++) {
+          final e = storePeople[index];
+          final id = e['id'] as int;
+          final targetHours = (e['target_hours'] as num?)?.toInt() ?? 42;
+          final outside = await tx.query(
+            'assignments',
+            columns: ['work_date'],
+            where: 'employee_id=? AND worked=1 AND (work_date < ? OR work_date > ?)',
+            whereArgs: [id, iso(monday), iso(monday.add(const Duration(days: 6)))],
+          );
+          final outsideDates = outside.map((r) => r['work_date'] as String).toList();
+          final options = <Map<String, Object?>>[];
+
+          for (var a = 0; a < 7; a++) {
+            for (var b = a + 1; b < 7; b++) {
+              final off = {a, b};
+              final work = List.generate(7, (i) => i).where((i) => !off.contains(i)).toSet();
+              if (work.length != 5 || work.any((day) => !openDays.contains(day))) continue;
+              if (!withinDailyLimit(targetHours, work.where(halfSet.contains).length)) continue;
+
+              final dates = List.generate(7, (i) => monday.add(Duration(days: i)))
+                  .where((d) => work.contains(d.weekday - 1))
+                  .map(iso)
+                  .toList();
+              if (sixDayViolation([...outsideDates, ...dates]) != null) continue;
+
+              final priorityPenalty = off.where(priorityDays.contains).length * 100000;
+              final rotation = (a + b + index + weekIndex.abs()) % 7;
+              options.add({
+                'off': off,
+                'dates': dates,
+                'base_score': priorityPenalty + rotation,
+              });
+            }
           }
+
+          if (options.isEmpty) {
+            throw StateError(
+              '${e['name']} não possui combinação segura nesta semana. '
+              'Verifique os dias de funcionamento, a carga horária e as folgas da semana anterior.',
+            );
+          }
+          options.sort((a, b) => (a['base_score'] as int).compareTo(b['base_score'] as int));
+          candidatesByEmployee.add({'employee': e, 'options': options});
         }
 
-        if (options.isEmpty) {
-          warnings.add('${e['name']} não possui combinação segura nesta semana; escala anterior preservada.');
-          continue;
+        // Resolve a equipe inteira com backtracking. As opções são ordenadas
+        // para manter a rotação, e a busca retrocede quando uma combinação bloqueia outra.
+        final selectedOffDays = allocateOffDays(
+          candidatesByEmployee
+              .map((item) => (item['options'] as List<Map<String, Object?>>)
+                  .map((option) => option['off'] as Set<int>)
+                  .toList())
+              .toList(),
+          openDays: openDays,
+          maxOffPerDay: maxOffPerDay,
+        );
+        if (selectedOffDays == null) {
+          throw StateError(
+            'Não foi possível montar uma combinação para a equipe $store '
+            'mantendo pelo menos $minimum funcionário(s) trabalhando por dia. '
+            'Ajuste as folgas, os dias de funcionamento ou o mínimo da equipe.',
+          );
         }
-        options.sort((a, b) => (a['score'] as int).compareTo(b['score'] as int));
-        final chosen = options.first;
-        final dates = chosen['dates'] as List<String>;
-        final off = chosen['off'] as Set<int>;
-        for (final day in off) { offCounts[day]++; }
 
-        await tx.delete('assignments', where: 'employee_id=? AND work_date BETWEEN ? AND ?',
-          whereArgs: [id, iso(monday), iso(monday.add(const Duration(days: 6)))]);
-        for (var i = 0; i < 7; i++) {
-          final date = monday.add(Duration(days: i));
-          if (lastDate != null && date.isAfter(lastDate)) continue;
-          await tx.insert('assignments', {'employee_id': id, 'work_date': iso(date), 'worked': dates.contains(iso(date)) ? 1 : 0},
-            conflictAlgorithm: ConflictAlgorithm.replace);
+        final selected = <int, Map<String, Object?>>{};
+        for (var i = 0; i < candidatesByEmployee.length; i++) {
+          final item = candidatesByEmployee[i];
+          final options = item['options'] as List<Map<String, Object?>>;
+          final off = selectedOffDays[i];
+          selected[(item['employee'] as Map<String, Object?>)['id'] as int] =
+              options.firstWhere((option) => (option['off'] as Set<int>).containsAll(off));
         }
-        // Semana com meio período: o dia inteiro fica mais longo, então o ajuste de
-        // horário é outro. Avisa com os números exatos dessa semana.
-        final half = halfDaysWorked(dates, halfSet);
-        final shift = effectiveShift(e, halfWorked: half);
-        final target = shift['target_hours'] as int;
-        final daily = shift['daily_minutes'] as int;
-        if ((shift['adjustment_minutes'] as int) != 0) {
-          String hm(int m) => '${m ~/ 60}h${(m % 60).toString().padLeft(2, '0')}';
-          warnings.add(half == 0
-              ? '${e['name']}: jornada ajustada para $target h/semana (${hm(daily)} por dia).'
-              : '${e['name']}: em semana com meio período, dia inteiro de ${hm(daily)} e meio período de ${hm(halfDayMinutes(target, half))}. ${adjustmentNote(shift)}');
+
+        // Só grava depois de encontrar uma combinação válida para toda a equipe.
+        for (final e in storePeople) {
+          final id = e['id'] as int;
+          final chosen = selected[id]!;
+          final dates = chosen['dates'] as List<String>;
+          await tx.delete(
+            'assignments',
+            where: 'employee_id=? AND work_date BETWEEN ? AND ?',
+            whereArgs: [id, iso(monday), iso(monday.add(const Duration(days: 6)))],
+          );
+          for (var i = 0; i < 7; i++) {
+            final date = monday.add(Duration(days: i));
+            if (lastDate != null && date.isAfter(lastDate)) continue;
+            await tx.insert(
+              'assignments',
+              {
+                'employee_id': id,
+                'work_date': iso(date),
+                'worked': dates.contains(iso(date)) ? 1 : 0,
+              },
+              conflictAlgorithm: ConflictAlgorithm.replace,
+            );
+          }
+
+          final half = halfDaysWorked(dates, halfSet);
+          final shift = effectiveShift(e, halfWorked: half);
+          final target = shift['target_hours'] as int;
+          final daily = shift['daily_minutes'] as int;
+          if ((shift['adjustment_minutes'] as int) != 0) {
+            String hm(int m) => '${m ~/ 60}h${(m % 60).toString().padLeft(2, '0')}';
+            warnings.add(half == 0
+                ? '${e['name']}: jornada ajustada para $target h/semana (${hm(daily)} por dia).'
+                : '${e['name']}: em semana com meio período, dia inteiro de ${hm(daily)} e meio período de ${hm(halfDayMinutes(target, half))}. ${adjustmentNote(shift)}');
+          }
         }
       }
 
