@@ -187,7 +187,7 @@ class ScheduleEngine {
     }
 
     if (!search(0)) return null;
-    return selected.cast<Set<int>>();
+    return [for (final item in selected) item!];
   }
 
   /// Limite de horas em um único dia de trabalho (8h + 2h de prorrogação, CLT art. 59).
@@ -364,6 +364,7 @@ class ScheduleEngine {
               'Verifique os dias de funcionamento, a carga horária e as folgas da semana anterior.',
             );
           }
+          options.sort((a, b) => (a['base_score'] as int).compareTo(b['base_score'] as int));
           candidatesByEmployee.add({'employee': e, 'options': options});
         }
 
@@ -391,7 +392,7 @@ class ScheduleEngine {
           final item = candidatesByEmployee[i];
           final options = item['options'] as List<Map<String, Object?>>;
           final off = selectedOffDays[i];
-          selected[item['employee']['id'] as int] =
+          selected[(item['employee'] as Map<String, Object?>)['id'] as int] =
               options.firstWhere((option) => (option['off'] as Set<int>).containsAll(off));
         }
 
