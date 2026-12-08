@@ -1439,7 +1439,7 @@ class _HomePageState extends State<HomePage> {
                       SizedBox(
                         width: 86,
                         child: Text(
-                          plans[i].hasHalfDay ? plans[i].halfWeekdays.map((d) => dayNames[d]).join('/') : 'Normal',
+                          plans[i].hasHalfDay ? 'Meio período' : 'Normal',
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800, color: AppColors.blue600),
