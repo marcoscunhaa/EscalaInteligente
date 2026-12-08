@@ -1415,21 +1415,51 @@ class _HomePageState extends State<HomePage> {
               ),
             ]),
             const SizedBox(height: 16),
-            Wrap(spacing: 8, runSpacing: 8, children: [
-              StatusPill('${shortDate(days.first)} — ${shortDate(days.last)}',
-                  icon: Icons.date_range_rounded),
-              StatusPill('$work dias de trabalho',
-                  tone: Tone.success, icon: Icons.check_circle_outline_rounded),
+            Wrap(spacing: 7, runSpacing: 7, children: [
+              StatusPill('${shortDate(days.first)} – ${shortDate(days.last)}', icon: Icons.date_range_rounded),
+              StatusPill('$work dias', tone: Tone.success, icon: Icons.check_circle_outline_rounded),
               StatusPill('$off folgas', icon: Icons.coffee_rounded),
-              StatusPill('${hours.toStringAsFixed(0)} h no mês', icon: Icons.schedule_rounded),
-              for (final plan in plans)
-                StatusPill(
-                    '${plans.length > 1 ? '${plan.label}: ' : ''}'
-                    '${plan.periods.map((p) => p.replaceFirst(' - ', '–')).join('  ')}'
-                    '${plan.hasHalfDay ? ' · meio período ${plan.halfPeriod!.replaceFirst(' - ', '–')}' : ''}',
-                    icon: plan.hasHalfDay ? Icons.timelapse_rounded : Icons.wb_sunny_outlined),
+              StatusPill('${hours.toStringAsFixed(0)} h', icon: Icons.schedule_rounded),
             ]),
-            const SizedBox(height: 18),
+            if (plans.isNotEmpty) ...[
+              const SizedBox(height: 14),
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: AppColors.field,
+                  borderRadius: BorderRadius.circular(15),
+                  border: Border.all(color: AppColors.line),
+                ),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  const Text('HORÁRIOS', style: TextStyle(fontSize: 9.5, letterSpacing: 1.1, fontWeight: FontWeight.w800, color: AppColors.muted)),
+                  const SizedBox(height: 8),
+                  for (var i = 0; i < plans.length; i++) ...[
+                    if (i > 0) const Divider(height: 14, color: AppColors.line),
+                    Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      SizedBox(
+                        width: 86,
+                        child: Text(
+                          plans[i].hasHalfDay ? plans[i].halfWeekdays.map((d) => dayNames[d]).join('/') : 'Normal',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800, color: AppColors.blue600),
+                        ),
+                      ),
+                      Expanded(
+                        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                          Text(plans[i].periods.map((p) => p.replaceFirst(' - ', '–')).join('  ·  '), style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: AppColors.ink)),
+                          if (plans[i].hasHalfDay)
+                            Text('Meio período: ${plans[i].halfPeriod!.replaceFirst(' - ', '–')}', style: const TextStyle(fontSize: 10.5, color: AppColors.muted)),
+                          if (plans[i].adjustmentMinutes != 0)
+                            Text('${plans[i].adjustmentMinutes > 0 ? '+' : '−'}${durLabel(plans[i].adjustmentMinutes.abs())}/dia', style: const TextStyle(fontSize: 10.5, color: AppColors.teal600, fontWeight: FontWeight.w700)),
+                        ]),
+                      ),
+                    ]),
+                  ],
+                ]),
+              ),
+            ],
+            const SizedBox(height: 16),
             if (!states.any((v) => v != null))
               const Padding(
                 padding: EdgeInsets.only(bottom: 14),
@@ -1694,64 +1724,46 @@ class _HomePageState extends State<HomePage> {
           ]),
         );
 
-    // Um bloco por tipo de semana: horários do dia inteiro, do meio período (se houver)
-    // e o aviso com os minutos exatos de ajuste.
+    // Resumo visual: a rotina principal em destaque e exceções em uma linha.
     Widget planBlock(ShiftPlan plan, {required bool showLabel, required bool first}) {
       String clock(String range) => range.replaceFirst(' - ', ' – ');
+      final halfDayName = plan.halfWeekdays.isEmpty
+          ? 'Meio período'
+          : plan.halfWeekdays.map((d) => dayNames[d]).join(' / ');
+      final extra = plan.adjustmentMinutes;
       return Padding(
-        padding: EdgeInsets.only(top: first ? 0 : 14),
+        padding: EdgeInsets.only(top: first ? 0 : 12),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           if (showLabel)
             Padding(
-              padding: const EdgeInsets.only(bottom: 8),
-              child: Text(
-                plan.weeks > 0
-                    ? '${plan.label} · ${plan.weeks} ${plan.weeks == 1 ? 'semana' : 'semanas'}'
-                    : plan.label,
-                style: const TextStyle(
-                  fontSize: 11.5,
-                  fontWeight: FontWeight.w800,
-                  color: AppColors.blue600,
-                ),
-              ),
-            ),
-          Wrap(spacing: 8, runSpacing: 8, children: [
-            timeChip(Icons.wb_sunny_outlined, AppColors.blue600, clock(plan.periods.first)),
-            if (plan.periods.length > 1)
-              timeChip(Icons.wb_cloudy_outlined, AppColors.teal600, clock(plan.periods.last)),
-          ]),
-          if (plan.hasHalfDay) ...[
-            const SizedBox(height: 6),
-            Text(
-              'Dia inteiro: ${durLabel(plan.dailyMinutes)}',
-              style: const TextStyle(fontSize: 11.5, color: AppColors.muted, fontWeight: FontWeight.w600),
-            ),
-            const SizedBox(height: 6),
-            timeChip(
-              Icons.timelapse_rounded,
-              AppColors.gold600,
-              'Meio período: ${clock(plan.halfPeriod!)} (${durLabel(plan.halfMinutes!)})',
-            ),
-          ],
-          if (plan.note != null)
-            Padding(
-              padding: const EdgeInsets.only(top: 11),
-              child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                const Padding(
-                  padding: EdgeInsets.only(top: 1),
-                  child: Icon(Icons.auto_awesome_rounded, size: 14, color: AppColors.teal600),
-                ),
-                const SizedBox(width: 7),
+              padding: const EdgeInsets.only(bottom: 7),
+              child: Row(children: [
                 Expanded(
                   child: Text(
-                    plan.note!,
-                    style: const TextStyle(
-                      fontSize: 11.5,
-                      color: AppColors.teal600,
-                      fontWeight: FontWeight.w700,
-                      height: 1.35,
-                    ),
+                    plan.hasHalfDay ? halfDayName : 'Rotina normal',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: AppColors.blue600),
                   ),
+                ),
+                if (plan.weeks > 0)
+                  Text('${plan.weeks} sem.', style: const TextStyle(fontSize: 10, color: AppColors.muted)),
+              ]),
+            ),
+          Wrap(spacing: 7, runSpacing: 7, children: [
+            timeChip(Icons.schedule_rounded, AppColors.blue600, plan.periods.map(clock).join('  ·  ')),
+            if (plan.hasHalfDay)
+              timeChip(Icons.timelapse_rounded, AppColors.gold600, clock(plan.halfPeriod!)),
+          ]),
+          if (extra != 0)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Row(children: [
+                const Icon(Icons.auto_awesome_rounded, size: 13, color: AppColors.teal600),
+                const SizedBox(width: 5),
+                Text(
+                  extra > 0 ? '+${durLabel(extra)} por dia' : '-${durLabel(-extra)} por dia',
+                  style: const TextStyle(fontSize: 10.5, color: AppColors.teal600, fontWeight: FontWeight.w700),
                 ),
               ]),
             ),
