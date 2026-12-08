@@ -91,6 +91,147 @@ void main() {
     });
   });
 
+  group('Ajuste de horário com meio período', () {
+    Map<String, Object?> emp(String s1, String e1, String? s2, String? e2, [int target = 42]) => {
+          'shift1_start': s1,
+          'shift1_end': e1,
+          'shift2_start': s2,
+          'shift2_end': e2,
+          'target_hours': target,
+        };
+
+    test('semana sem meio período continua pedindo 24 min (08-12 e 15-19, 42h)', () {
+      final shift = ScheduleEngine.effectiveShift(emp('08:00', '12:00', '15:00', '19:00'));
+      expect(shift['lunch_reduction'], 24);
+      expect(ScheduleEngine.adjustmentNote(shift), 'Intervalo reduzido em 24 min para completar a meta.');
+    });
+
+    test('com um meio período o dia inteiro pede 80 min, não 24', () {
+      final shift = ScheduleEngine.effectiveShift(emp('08:00', '12:00', '15:00', '19:00'), halfWorked: 1);
+      expect(shift['daily_minutes'], 560);
+      expect(shift['weekly_minutes'], 2520);
+      expect(shift['adjustment_minutes'], 80);
+      expect(shift['lunch_reduction'], 80);
+      expect(shift['end_extension'], 0);
+      expect(shift['start2'], '13:40');
+      expect(shift['end2'], '19:00');
+      expect(ScheduleEngine.adjustmentNote(shift), 'Intervalo reduzido em 80 min para completar a meta.');
+    });
+
+    test('intervalo de exatamente 1h não é reduzido: a saída é estendida', () {
+      final shift = ScheduleEngine.effectiveShift(emp('08:00', '12:00', '13:00', '17:00'), halfWorked: 1);
+      expect(shift['lunch_reduction'], 0);
+      expect(shift['end_extension'], 80);
+      expect(shift['start2'], '13:00');
+      expect(shift['end2'], '18:20');
+      expect(ScheduleEngine.adjustmentNote(shift), 'Saída estendida em 80 min para completar a meta.');
+    });
+
+    test('só o que passa de 1h de intervalo é removido e o resto vai para a saída', () {
+      // intervalo de 1h30: tira 30 min e estende a saída em 50 min (total 80).
+      final shift = ScheduleEngine.effectiveShift(emp('08:00', '12:00', '13:30', '17:30'), halfWorked: 1);
+      expect(shift['lunch_reduction'], 30);
+      expect(shift['end_extension'], 50);
+      expect(shift['start2'], '13:00');
+      expect(shift['end2'], '18:20');
+      expect(ScheduleEngine.adjustmentNote(shift),
+          'Intervalo reduzido em 30 min e saída estendida em 50 min para completar a meta.');
+    });
+
+    test('turno contínuo estende a saída', () {
+      final shift = ScheduleEngine.effectiveShift(emp('08:00', '16:00', null, null), halfWorked: 1);
+      expect(shift['end1'], '17:20');
+      expect(ScheduleEngine.adjustmentNote(shift), 'Saída estendida em 80 min para completar a meta.');
+    });
+
+    test('sem ajuste não há aviso', () {
+      final shift = ScheduleEngine.effectiveShift(emp('08:00', '12:00', '15:00', '19:00', 40));
+      expect(ScheduleEngine.adjustmentNote(shift), isNull);
+    });
+
+    test('o dia de meio período começa na entrada e dura metade do dia inteiro', () {
+      final half = ScheduleEngine.halfDayShift(emp('08:00', '12:00', '15:00', '19:00'), 1);
+      expect(half['start'], '08:00');
+      expect(half['minutes'], 280);
+      expect(half['end'], '12:40');
+    });
+
+    test('dois meios períodos com 40h: dia inteiro de 10h e meio período de 5h', () {
+      final employee = emp('08:00', '12:00', '15:00', '19:00', 40);
+      final shift = ScheduleEngine.effectiveShift(employee, halfWorked: 2);
+      expect(shift['daily_minutes'], 600);
+      expect(ScheduleEngine.halfDayShift(employee, 2)['minutes'], 300);
+    });
+  });
+
+  group('ScheduleEngine.shiftPlans', () {
+    final employee = {
+      'shift1_start': '08:00',
+      'shift1_end': '12:00',
+      'shift2_start': '15:00',
+      'shift2_end': '19:00',
+      'target_hours': 42,
+    };
+
+    Map<String, int> week(DateTime monday, Set<int> off) => {
+          for (var i = 0; i < 7; i++)
+            ScheduleEngine.iso(monday.add(Duration(days: i))): off.contains(i) ? 0 : 1,
+        };
+
+    test('sem escala gerada devolve só o horário normal', () {
+      final plans = ScheduleEngine.shiftPlans(employee, const {}, {5});
+      expect(plans, hasLength(1));
+      expect(plans.single.halfWorked, 0);
+      expect(plans.single.weeks, 0);
+      expect(plans.single.hasHalfDay, isFalse);
+      expect(plans.single.note, 'Intervalo reduzido em 24 min para completar a meta.');
+    });
+
+    test('separa semana normal e semana com meio período, cada uma com seus minutos', () {
+      final byDate = {
+        ...week(DateTime(2026, 12, 14), {0, 6}), // trabalha o sábado (meio período)
+        ...week(DateTime(2026, 12, 21), {5, 6}), // sem fim de semana
+      };
+      final plans = ScheduleEngine.shiftPlans(employee, byDate, {5});
+      expect(plans.map((p) => p.halfWorked), [0, 1]);
+      expect(plans.map((p) => p.weeks), [1, 1]);
+
+      final normal = plans[0];
+      expect(normal.label, 'Semana normal');
+      expect(normal.periods, ['08:00 - 12:00', '14:36 - 19:00']);
+      expect(normal.dailyMinutes, 504);
+      expect(normal.note, 'Intervalo reduzido em 24 min para completar a meta.');
+
+      final withHalf = plans[1];
+      expect(withHalf.label, 'Semana com meio período (sáb)');
+      expect(withHalf.periods, ['08:00 - 12:00', '13:40 - 19:00']);
+      expect(withHalf.dailyMinutes, 560);
+      expect(withHalf.halfPeriod, '08:00 - 12:40');
+      expect(withHalf.halfMinutes, 280);
+      expect(withHalf.note, 'Intervalo reduzido em 80 min para completar a meta.');
+    });
+
+    test('um meio período em sábado numa semana e domingo na outra vira um só horário', () {
+      final byDate = {
+        ...week(DateTime(2026, 12, 14), {0, 6}), // sábado
+        ...week(DateTime(2026, 12, 21), {0, 5}), // domingo
+      };
+      final plans = ScheduleEngine.shiftPlans(employee, byDate, {5, 6});
+      expect(plans, hasLength(1));
+      expect(plans.single.weeks, 2);
+      expect(plans.single.label, 'Semana com meio período (sáb ou dom)');
+    });
+
+    test('sábado e domingo em meio período na mesma semana', () {
+      final byDate = week(DateTime(2026, 12, 14), {0, 1});
+      final plans = ScheduleEngine.shiftPlans({...employee, 'target_hours': 40}, byDate, {5, 6});
+      expect(plans.single.halfWorked, 2);
+      expect(plans.single.label, 'Semana com meio período (sáb e dom)');
+      expect(plans.single.dailyMinutes, 600);
+      expect(plans.single.halfMinutes, 300);
+    });
+  });
+
   group('ScheduleEngine.validateExchangeStates', () {
     test('aceita troca em que as folgas se alternam entre os dois dias', () {
       // 1 = trabalha, 0 = folga. A trabalha e B folga no 1º dia; no 2º é o contrário.

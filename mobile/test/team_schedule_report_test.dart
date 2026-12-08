@@ -29,6 +29,33 @@ List<Map<String, Object?>> _assignments(int id, Set<int> off, List<DateTime> day
         }
     ];
 
+/// 1ª semana: folga segunda e domingo (trabalha o sábado). Demais: folga sábado e domingo.
+List<Map<String, Object?>> _mixedAssignments(int id, List<DateTime> days) => [
+      for (final d in days)
+        {
+          'employee_id': id,
+          'work_date': ScheduleEngine.iso(d),
+          'worked': (d.isBefore(DateTime(2026, 12, 21)) ? {0, 6} : {5, 6}).contains(d.weekday - 1) ? 0 : 1,
+        }
+    ];
+
+/// Semana 1: sábado e domingo trabalhados; semana 2: só o sábado; demais: fim de semana de folga.
+List<Map<String, Object?>> _threeKindsAssignments(int id, List<DateTime> days) => [
+      for (final d in days)
+        {
+          'employee_id': id,
+          'work_date': ScheduleEngine.iso(d),
+          'worked': (d.isBefore(DateTime(2026, 12, 21))
+                  ? {0, 1}
+                  : d.isBefore(DateTime(2026, 12, 28))
+                      ? {0, 6}
+                      : {5, 6})
+              .contains(d.weekday - 1)
+              ? 0
+              : 1,
+        }
+    ];
+
 bool _isPdf(List<int> bytes) =>
     bytes.length > 4 && ascii.decode(bytes.sublist(0, 4)) == '%PDF';
 
@@ -60,6 +87,59 @@ void main() {
       // 4 semanas completas de 42h + terça e quarta da semana parcial (2 × 8h24).
       expect(bruno.plannedMinutes, 4 * 2520 + 2 * 504);
       expect(bruno.plannedMinutes, bruno.workedDays * 504);
+    });
+
+    test('informa o horário de cada tipo de semana quando há meio período', () {
+      final days = _days();
+      final data = TeamScheduleData.build(
+        team: 'Centro',
+        days: days,
+        employees: [_employee(1, 'Bruno Lima', 'Vendedor', 'Centro')],
+        // 1ª semana trabalha o sábado (meio período); as demais folgam sábado e domingo.
+        assignments: _mixedAssignments(1, days),
+        halfDays: {5},
+      );
+      final plans = data.members.single.plans;
+      expect(plans.map((p) => p.halfWorked), [0, 1]);
+      expect(plans[0].note, 'Intervalo reduzido em 24 min para completar a meta.');
+      expect(plans[1].periods, ['08:00 - 12:00', '13:00 - 18:20']);
+      expect(plans[1].halfPeriod, '08:00 - 12:40');
+      expect(plans[1].note,
+          'Intervalo reduzido em 60 min e saída estendida em 20 min para completar a meta.');
+    });
+
+    test('o PDF cabe em uma página com um, dois e três tipos de semana', () async {
+      final days = _days();
+      final one = TeamScheduleData.build(
+        team: 'Centro',
+        days: days,
+        employees: [_employee(1, 'Bruno Lima', 'Vendedor', 'Centro')],
+        assignments: _assignments(1, {5, 6}, days),
+      );
+      final two = TeamScheduleData.build(
+        team: 'Centro',
+        days: days,
+        employees: [_employee(1, 'Bruno Lima', 'Vendedor', 'Centro')],
+        assignments: _mixedAssignments(1, days),
+        halfDays: {5},
+      );
+      final three = TeamScheduleData.build(
+        team: 'Centro',
+        days: days,
+        employees: [
+          {..._employee(1, 'Bruno Lima', 'Vendedor', 'Centro'), 'target_hours': 40.0},
+        ],
+        assignments: _threeKindsAssignments(1, days),
+        halfDays: {5, 6},
+      );
+      expect(one.members.single.plans, hasLength(1));
+      expect(two.members.single.plans, hasLength(2));
+      expect(three.members.single.plans.map((p) => p.halfWorked), [0, 1, 2]);
+      for (final data in [one, two, three]) {
+        final bytes = await buildTeamScheduleReport(data);
+        expect(_isPdf(bytes), isTrue);
+        expect(_pageCount(bytes), 1);
+      }
     });
 
     test('filtra a equipe escolhida e calcula dias, folgas e horas', () {

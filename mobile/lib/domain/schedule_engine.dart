@@ -9,7 +9,11 @@ class ScheduleEngine {
     return '${(n ~/ 60).toString().padLeft(2, '0')}:${(n % 60).toString().padLeft(2, '0')}';
   }
 
-  static Map<String, Object?> effectiveShift(Map<String, Object?> employee) {
+  /// Horário do dia INTEIRO de trabalho. [halfWorked] é quantos dias de meio período
+  /// a pessoa trabalha na mesma semana: cada um deles vale 0,5 dia, então os dias
+  /// inteiros ficam mais longos (ver [fullDayMinutes]). Se sobra tempo a cumprir,
+  /// primeiro encurta o intervalo (só o que passar de 1 h) e o resto vai para a saída.
+  static Map<String, Object?> effectiveShift(Map<String, Object?> employee, {int halfWorked = 0}) {
     final start1 = employee['shift1_start'] as String;
     final end1 = employee['shift1_end'] as String;
     final start2 = employee['shift2_start'] as String?;
@@ -18,7 +22,7 @@ class ScheduleEngine {
     final second = start2 == null || end2 == null ? 0 : _minutes(end2) - _minutes(start2);
     final base = first + second;
     final target = (employee['target_hours'] as num?)?.toInt() ?? 42;
-    final targetDaily = target * 60 ~/ 5;
+    final targetDaily = fullDayMinutes(target, halfWorked);
     final delta = targetDaily - base;
     var effectiveStart2 = start2;
     var effectiveEnd1 = end1;
@@ -56,8 +60,82 @@ class ScheduleEngine {
       'start1': start1, 'end1': effectiveEnd1, 'start2': effectiveStart2, 'end2': effectiveEnd2,
       'base_minutes': base, 'daily_minutes': targetDaily, 'target_hours': target,
       'adjustment_minutes': delta, 'lunch_reduction': lunchReduction,
-      'end_extension': endExtension, 'weekly_minutes': targetDaily * 5,
+      'end_extension': endExtension, 'weekly_minutes': target * 60, 'half_worked': halfWorked,
     };
+  }
+
+  /// Horário do dia de MEIO PERÍODO: um período contínuo, a partir da entrada
+  /// cadastrada, com metade de um dia inteiro ([halfDayMinutes]).
+  static Map<String, Object?> halfDayShift(Map<String, Object?> employee, int halfWorked) {
+    final start = employee['shift1_start'] as String;
+    final target = (employee['target_hours'] as num?)?.toInt() ?? 42;
+    final minutes = halfDayMinutes(target, halfWorked);
+    return {'start': start, 'end': _clock(_minutes(start) + minutes), 'minutes': minutes};
+  }
+
+  /// Texto do aviso de ajuste do horário, com os minutos exatos que entram na rotina:
+  /// intervalo reduzido, saída estendida, os dois, ou jornada reduzida. Nulo se não há ajuste.
+  static String? adjustmentNote(Map<String, Object?> shift) {
+    final delta = shift['adjustment_minutes'] as int;
+    if (delta == 0) return null;
+    final lunch = shift['lunch_reduction'] as int;
+    final extension = shift['end_extension'] as int;
+    if (lunch > 0 && extension > 0) {
+      return 'Intervalo reduzido em $lunch min e saída estendida em $extension min para completar a meta.';
+    }
+    if (lunch > 0) return 'Intervalo reduzido em $lunch min para completar a meta.';
+    if (extension > 0) return 'Saída estendida em $extension min para completar a meta.';
+    return 'Jornada reduzida em ${-delta} min para fechar a carga semanal.';
+  }
+
+  static const _weekdayAbbr = ['seg', 'ter', 'qua', 'qui', 'sex', 'sáb', 'dom'];
+
+  /// Horários que valem para o funcionário no período, um para cada tipo de semana
+  /// que aparece na escala: "normal" (nenhum meio período trabalhado) e semanas com
+  /// 1 ou 2 dias de meio período. [byDate] mapeia data ISO -> 1 (trabalha) / 0 (folga).
+  /// Sem escala gerada devolve só o horário normal. Mesmo agrupamento por semana de
+  /// [monthMinutes], então os horários batem com as horas totais.
+  static List<ShiftPlan> shiftPlans(Map<String, Object?> employee, Map<String, int> byDate, Set<int> halfDays) {
+    final workedByWeek = <String, List<String>>{};
+    byDate.forEach((day, worked) {
+      final monday = iso(mondayOf(DateTime.parse(day)));
+      final list = workedByWeek.putIfAbsent(monday, () => []);
+      if (worked == 1) list.add(day);
+    });
+    final weeksByHalf = <int, int>{};
+    final halfWeekdaysByHalf = <int, Set<int>>{};
+    for (final worked in workedByWeek.values) {
+      final half = halfDaysWorked(worked, halfDays);
+      weeksByHalf[half] = (weeksByHalf[half] ?? 0) + 1;
+      final names = halfWeekdaysByHalf.putIfAbsent(half, () => <int>{});
+      for (final day in worked) {
+        final weekday = DateTime.parse(day).weekday - 1;
+        if (halfDays.contains(weekday)) names.add(weekday);
+      }
+    }
+    if (weeksByHalf.isEmpty) weeksByHalf[0] = 0;
+    final keys = weeksByHalf.keys.toList()..sort();
+    return [
+      for (final half in keys) _planFor(employee, half, weeksByHalf[half]!, (halfWeekdaysByHalf[half] ?? <int>{}).toList()..sort())
+    ];
+  }
+
+  static ShiftPlan _planFor(Map<String, Object?> employee, int half, int weeks, List<int> halfWeekdays) {
+    final shift = effectiveShift(employee, halfWorked: half);
+    final halfShift = half > 0 ? halfDayShift(employee, half) : null;
+    return ShiftPlan(
+      halfWorked: half,
+      weeks: weeks,
+      halfWeekdays: halfWeekdays,
+      periods: [
+        '${shift['start1']} - ${shift['end1']}',
+        if (shift['start2'] != null) '${shift['start2']} - ${shift['end2']}',
+      ],
+      dailyMinutes: shift['daily_minutes'] as int,
+      note: adjustmentNote(shift),
+      halfPeriod: halfShift == null ? null : '${halfShift['start']} - ${halfShift['end']}',
+      halfMinutes: halfShift == null ? null : halfShift['minutes'] as int,
+    );
   }
 
   static DateTime? sixDayViolation(List<String> dates) {
@@ -244,12 +322,17 @@ class ScheduleEngine {
           await tx.insert('assignments', {'employee_id': id, 'work_date': iso(date), 'worked': dates.contains(iso(date)) ? 1 : 0},
             conflictAlgorithm: ConflictAlgorithm.replace);
         }
-        final shift = effectiveShift(e);
+        // Semana com meio período: o dia inteiro fica mais longo, então o ajuste de
+        // horário é outro. Avisa com os números exatos dessa semana.
+        final half = halfDaysWorked(dates, halfSet);
+        final shift = effectiveShift(e, halfWorked: half);
         final target = shift['target_hours'] as int;
-        final base = shift['base_minutes'] as int;
-        if (base != target * 60 ~/ 5) {
-          final daily = shift['daily_minutes'] as int;
-          warnings.add('${e['name']}: jornada ajustada para $target h/semana (${daily ~/ 60}h${(daily % 60).toString().padLeft(2, '0')} por dia).');
+        final daily = shift['daily_minutes'] as int;
+        if ((shift['adjustment_minutes'] as int) != 0) {
+          String hm(int m) => '${m ~/ 60}h${(m % 60).toString().padLeft(2, '0')}';
+          warnings.add(half == 0
+              ? '${e['name']}: jornada ajustada para $target h/semana (${hm(daily)} por dia).'
+              : '${e['name']}: em semana com meio período, dia inteiro de ${hm(daily)} e meio período de ${hm(halfDayMinutes(target, half))}. ${adjustmentNote(shift)}');
         }
       }
 
@@ -378,4 +461,51 @@ class ScheduleEngine {
 class _SwapRejected implements Exception {
   _SwapRejected(this.message);
   final String message;
+}
+
+/// Horário de um tipo de semana (normal ou com meio período), já com os minutos
+/// exatos de ajuste. Usado pelo cartão do funcionário, pelo calendário e pelo PDF.
+class ShiftPlan {
+  const ShiftPlan({
+    required this.halfWorked,
+    required this.weeks,
+    required this.halfWeekdays,
+    required this.periods,
+    required this.dailyMinutes,
+    this.note,
+    this.halfPeriod,
+    this.halfMinutes,
+  });
+
+  /// Quantos dias de meio período a pessoa trabalha nessas semanas (0, 1 ou 2).
+  final int halfWorked;
+
+  /// Em quantas semanas do período esse horário vale.
+  final int weeks;
+
+  /// Dias da semana (0 = seg) em que o meio período foi trabalhado.
+  final List<int> halfWeekdays;
+
+  /// Períodos do dia inteiro, por exemplo ['08:00 - 12:00', '13:40 - 19:00'].
+  final List<String> periods;
+
+  /// Duração de um dia inteiro de trabalho, em minutos.
+  final int dailyMinutes;
+
+  /// Aviso do ajuste (intervalo reduzido, saída estendida...) ou nulo.
+  final String? note;
+
+  /// Horário do dia de meio período (nulo quando [halfWorked] é 0) e sua duração.
+  final String? halfPeriod;
+  final int? halfMinutes;
+
+  bool get hasHalfDay => halfWorked > 0;
+
+  /// "Semana normal" ou "Semana com meio período (dom)".
+  String get label {
+    if (!hasHalfDay) return 'Semana normal';
+    final names = halfWeekdays.map((d) => ScheduleEngine._weekdayAbbr[d]).toList();
+    final joined = names.join(halfWorked > 1 ? ' e ' : ' ou ');
+    return names.isEmpty ? 'Semana com meio período' : 'Semana com meio período ($joined)';
+  }
 }
