@@ -9,6 +9,7 @@ on:
       - feature/remake-visual-mobile
       - feature/logo-icone-app
       - feature/preparar-play-store
+      - fix/minimum-staffing-backtracking
     paths:
       - "mobile/**"
       - ".github/workflows/mobile-build.yml"
