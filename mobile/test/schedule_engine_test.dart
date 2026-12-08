@@ -155,6 +155,84 @@ void main() {
     });
   });
 
+  group('Mínimo por equipe', () {
+    test('usa o valor da equipe quando existe', () {
+      expect(ScheduleEngine.minStaffFor('Centro', {'Centro': 3, 'Norte': 2}, 1), 3);
+      expect(ScheduleEngine.minStaffFor('Norte', {'Centro': 3, 'Norte': 2}, 1), 2);
+    });
+
+    test('equipe sem valor próprio usa o padrão da empresa', () {
+      expect(ScheduleEngine.minStaffFor('Sul', {'Centro': 3}, 2), 2);
+      expect(ScheduleEngine.minStaffFor('Sul', const {}, 1), 1);
+    });
+  });
+
+  group('Meio período (sábado e domingo)', () {
+    test('só sábado e domingo abertos podem ser meio período', () {
+      expect(ScheduleEngine.effectiveHalfDays({5, 6, 2}, {0, 1, 2, 3, 4, 6}), {6});
+      expect(ScheduleEngine.effectiveHalfDays({5, 6}, {0, 1, 2, 3, 4}), isEmpty);
+      expect(ScheduleEngine.effectiveHalfDays(const {}, {0, 1, 2, 3, 4, 5, 6}), isEmpty);
+    });
+
+    test('sem meio período o dia inteiro continua meta ÷ 5', () {
+      expect(ScheduleEngine.fullDayMinutes(42, 0), 504);
+      expect(ScheduleEngine.fullDayMinutes(40, 0), 480);
+    });
+
+    test('um meio período alonga os dias inteiros e a semana fecha na meta', () {
+      expect(ScheduleEngine.fullDayMinutes(42, 1), 560);
+      expect(ScheduleEngine.halfDayMinutes(42, 1), 280);
+      expect(4 * 560 + 280, 42 * 60);
+      expect(ScheduleEngine.fullDayMinutes(40, 1), 533);
+    });
+
+    test('dois meios períodos: 40h cabe em 10h, 42h passa do limite diário', () {
+      expect(ScheduleEngine.fullDayMinutes(40, 2), 600);
+      expect(ScheduleEngine.withinDailyLimit(40, 2), isTrue);
+      expect(ScheduleEngine.fullDayMinutes(42, 2), 630);
+      expect(ScheduleEngine.withinDailyLimit(42, 2), isFalse);
+      expect(ScheduleEngine.withinDailyLimit(42, 1), isTrue);
+    });
+
+    test('conta quantos dias trabalhados caem em meio período', () {
+      expect(
+        ScheduleEngine.halfDaysWorked(['2026-12-15', '2026-12-19', '2026-12-20'], {5, 6}),
+        2,
+      );
+      expect(ScheduleEngine.halfDaysWorked(['2026-12-15', '2026-12-19'], {6}), 0);
+    });
+
+    test('horas do mês: semana sem meio período = dias × meta ÷ 5', () {
+      final byDate = {
+        '2026-12-14': 1, '2026-12-15': 1, '2026-12-16': 1, '2026-12-17': 1, '2026-12-18': 1,
+        '2026-12-19': 0, '2026-12-20': 0,
+      };
+      expect(ScheduleEngine.monthMinutes(42, byDate, {5, 6}), 2520);
+    });
+
+    test('horas do mês: trabalhar um sábado de meio período mantém 42h na semana', () {
+      final byDate = {
+        '2026-12-14': 0, '2026-12-15': 1, '2026-12-16': 1, '2026-12-17': 1, '2026-12-18': 1,
+        '2026-12-19': 1, '2026-12-20': 0,
+      };
+      expect(ScheduleEngine.monthMinutes(42, byDate, {5}), 2520);
+      // Se o sábado fosse dia normal, seriam 5 dias de 504 min: mesma meta.
+      expect(ScheduleEngine.monthMinutes(42, byDate, const {}), 2520);
+    });
+
+    test('horas do mês somam cada semana separadamente', () {
+      final byDate = {
+        // semana 1: folga seg e dom, trabalha o sábado (meio período)
+        '2026-12-14': 0, '2026-12-15': 1, '2026-12-16': 1, '2026-12-17': 1, '2026-12-18': 1,
+        '2026-12-19': 1, '2026-12-20': 0,
+        // semana 2: folga sáb e dom, sem meio período
+        '2026-12-21': 1, '2026-12-22': 1, '2026-12-23': 1, '2026-12-24': 1, '2026-12-25': 1,
+        '2026-12-26': 0, '2026-12-27': 0,
+      };
+      expect(ScheduleEngine.monthMinutes(42, byDate, {5}), 2 * 2520);
+    });
+  });
+
   group('Período mensal', () {
     test('14/12/2026 termina em 13/01/2027 (31 dias)', () {
       final start = ScheduleEngine.defaultPlanStart;

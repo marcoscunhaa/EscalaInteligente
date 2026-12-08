@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:printing/printing.dart';
+import 'package:sqflite/sqflite.dart' show ConflictAlgorithm;
 import 'data/local_database.dart';
 import 'domain/schedule_engine.dart';
 import 'reports/team_schedule_report.dart';
@@ -41,6 +42,10 @@ class _HomePageState extends State<HomePage> {
   Set<int> priorityDays = {};
   int targetHours = 42;
   int minStaffPerDay = 1;
+  /// Mínimo de pessoas trabalhando por equipe (loja); equipe sem valor usa [minStaffPerDay].
+  Map<String, int> minStaffByStore = {};
+  /// Dias (5 = sábado, 6 = domingo) em que a loja funciona em meio período.
+  Set<int> halfDays = {};
   List<Map<String, Object?>> swapLogs = [];
   String? dataPath;
 
@@ -78,6 +83,7 @@ class _HomePageState extends State<HomePage> {
     final people =
         await db.query('employees', where: 'active=1', orderBy: 'store,name');
     final rows = await db.query('assignments');
+    final storeRows = await db.query('store_settings');
     if (!mounted) return;
     setState(() {
       employees = people;
@@ -85,6 +91,12 @@ class _HomePageState extends State<HomePage> {
       targetHours = selectedTarget;
       minStaffPerDay =
           (settings.first['min_staff_per_day'] as num?)?.toInt() ?? 1;
+      minStaffByStore = {
+        for (final r in storeRows) r['store'] as String: (r['min_staff'] as num).toInt()
+      };
+      halfDays = (jsonDecode(settings.first['half_days'] as String? ?? '[]') as List)
+          .cast<int>()
+          .toSet();
       openDays = (jsonDecode(settings.first['open_days'] as String) as List)
           .cast<int>()
           .toSet();
@@ -118,12 +130,19 @@ class _HomePageState extends State<HomePage> {
     final rows = await db.query('assignments');
     final minStaff =
         (settings.first['min_staff_per_day'] as num?)?.toInt() ?? 1;
+    final storeRows = await db.query('store_settings');
     if (mounted) {
       setState(() {
         employees = people;
         assignments = rows;
         targetHours = selectedTarget;
         minStaffPerDay = minStaff;
+        minStaffByStore = {
+          for (final r in storeRows) r['store'] as String: (r['min_staff'] as num).toInt()
+        };
+        halfDays = (jsonDecode(settings.first['half_days'] as String? ?? '[]') as List)
+            .cast<int>()
+            .toSet();
       });
     }
     await loadSwapLogs();
@@ -133,13 +152,22 @@ class _HomePageState extends State<HomePage> {
     try {
       final db = await LocalDatabase.instance.database;
       final warnings = await ScheduleEngine.generateMonth(db, planStart, openDays,
-          priorityDays: priorityDays, minStaffPerDay: minStaffPerDay);
+          priorityDays: priorityDays,
+          minStaffPerDay: minStaffPerDay,
+          minStaffByStore: minStaffByStore,
+          halfDays: halfDays);
       await refresh();
       message(warnings.isEmpty ? 'Escala 5×2 do mês gerada (${shortDate(period.first)} a ${shortDate(period.last)}).' : warnings.join(' | '));
     } catch (e) {
       message(e.toString());
     }
   }
+
+  /// Equipes (lojas) cadastradas, em ordem alfabética.
+  List<String> get teamNames => TeamScheduleData.teamsOf(employees);
+
+  int minStaffFor(String team) =>
+      ScheduleEngine.minStaffFor(team, minStaffByStore, minStaffPerDay);
 
   Future<void> saveDays() async {
     final db = await LocalDatabase.instance.database;
@@ -150,8 +178,16 @@ class _HomePageState extends State<HomePage> {
           'priority_days': jsonEncode(priorityDays.toList()..sort()),
           'target_hours': targetHours.toDouble(),
           'min_staff_per_day': minStaffPerDay,
+          'half_days': jsonEncode((halfDays.where((d) => d == 5 || d == 6).toList())..sort()),
         },
         where: 'id=1');
+    // Mínimo por equipe: grava um valor para cada equipe existente.
+    for (final team in teamNames) {
+      await db.insert(
+          'store_settings',
+          {'store': team, 'min_staff': minStaffFor(team)},
+          conflictAlgorithm: ConflictAlgorithm.replace);
+    }
     await db.update('employees', {'target_hours': targetHours.toDouble()});
     await refresh();
     message('Preferências da escala salvas para toda a equipe.');
@@ -624,7 +660,9 @@ class _HomePageState extends State<HomePage> {
                 }
                 final db = await LocalDatabase.instance.database;
                 final result = await ScheduleEngine.swap(
-                    db, a, b, period[day], period[secondDay]);
+                    db, a, b, period[day], period[secondDay],
+                    halfDays:
+                        ScheduleEngine.effectiveHalfDays(halfDays, openDays));
                 if (result != null) {
                   if (ctx.mounted) Navigator.pop(ctx);
                   message(result);
@@ -855,6 +893,7 @@ class _HomePageState extends State<HomePage> {
         days: days,
         employees: employees,
         assignments: assignments,
+        halfDays: ScheduleEngine.effectiveHalfDays(halfDays, openDays),
       );
       final bytes = await buildTeamScheduleReport(data);
       await Printing.layoutPdf(
@@ -1278,7 +1317,14 @@ class _HomePageState extends State<HomePage> {
     final work = states.where((v) => v == 1).length;
     final off = states.where((v) => v == 0).length;
     final shift = ScheduleEngine.effectiveShift(e);
-    final hours = work * (shift['daily_minutes'] as int) / 60;
+    final hours = ScheduleEngine.monthMinutes(
+            (e['target_hours'] as num?)?.toInt() ?? 42,
+            {
+              for (var i = 0; i < days.length; i++)
+                if (states[i] != null) iso(days[i]): states[i]!
+            },
+            ScheduleEngine.effectiveHalfDays(halfDays, openDays)) /
+        60;
     final todayIso = iso(DateTime.now());
     final gridStart = ScheduleEngine.mondayOf(days.first);
     final gridDays = days.last.difference(gridStart).inDays + 1;
@@ -1799,48 +1845,106 @@ class _HomePageState extends State<HomePage> {
         ]),
       );
 
-  Widget _stepper() => Container(
-        padding: const EdgeInsets.all(6),
-        decoration: BoxDecoration(
-          color: AppColors.field,
-          borderRadius: BorderRadius.circular(18),
-          border: Border.all(color: AppColors.line),
+  /// Contador do mínimo de pessoas trabalhando de UMA equipe (loja).
+  Widget _teamStepper(String team) {
+    final value = minStaffFor(team);
+    final size = employees.where((e) => e['store'] == team).length;
+    return Container(
+      margin: const EdgeInsets.only(bottom: 10),
+      padding: const EdgeInsets.all(6),
+      decoration: BoxDecoration(
+        color: AppColors.field,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: AppColors.line),
+      ),
+      child: Row(children: [
+        IconButton.filledTonal(
+          onPressed: value > 1
+              ? () => setState(() => minStaffByStore[team] = value - 1)
+              : null,
+          icon: const Icon(Icons.remove_rounded),
         ),
-        child: Row(children: [
-          IconButton.filledTonal(
-            onPressed: minStaffPerDay > 1
-                ? () => setState(() => minStaffPerDay--)
-                : null,
-            icon: const Icon(Icons.remove_rounded),
-          ),
-          Expanded(
-            child: Column(mainAxisSize: MainAxisSize.min, children: [
-              Text(
-                '$minStaffPerDay',
-                style: const TextStyle(
-                  fontSize: 26,
+        Expanded(
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            Text(
+              team,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                  fontSize: 12.5,
                   fontWeight: FontWeight.w800,
-                  color: AppColors.ink,
-                  letterSpacing: -0.6,
-                  height: 1.1,
-                ),
+                  color: AppColors.ink),
+            ),
+            Text(
+              '$value',
+              style: const TextStyle(
+                fontSize: 26,
+                fontWeight: FontWeight.w800,
+                color: AppColors.ink,
+                letterSpacing: -0.6,
+                height: 1.1,
               ),
-              Text(
-                minStaffPerDay == 1
-                    ? 'funcionário trabalhando'
-                    : 'funcionários trabalhando',
-                style: const TextStyle(fontSize: 11.5, color: AppColors.muted),
-              ),
-            ]),
+            ),
+            Text(
+              value > size
+                  ? 'mínimo maior que a equipe ($size pessoa${size == 1 ? '' : 's'})'
+                  : value == 1
+                      ? 'funcionário trabalhando · equipe de $size'
+                      : 'funcionários trabalhando · equipe de $size',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                  fontSize: 11.5,
+                  color: value > size ? AppColors.rose600 : AppColors.muted),
+            ),
+          ]),
+        ),
+        IconButton.filledTonal(
+          onPressed: value < 20
+              ? () => setState(() => minStaffByStore[team] = value + 1)
+              : null,
+          icon: const Icon(Icons.add_rounded),
+        ),
+      ]),
+    );
+  }
+
+  /// Escolha entre dia normal e meio período para sábado e domingo.
+  Widget _weekendMode(int dayIndex) {
+    final open = openDays.contains(dayIndex);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: Row(children: [
+        SizedBox(
+          width: 74,
+          child: Text(
+            dayIndex == 5 ? 'Sábado' : 'Domingo',
+            style: TextStyle(
+                fontWeight: FontWeight.w800,
+                color: open ? AppColors.ink : AppColors.faint),
           ),
-          IconButton.filledTonal(
-            onPressed: minStaffPerDay < 20
-                ? () => setState(() => minStaffPerDay++)
+        ),
+        Expanded(
+          child: SegmentedButton<bool>(
+            showSelectedIcon: false,
+            segments: const [
+              ButtonSegment(value: false, label: Text('Normal')),
+              ButtonSegment(value: true, label: Text('Meio período')),
+            ],
+            selected: {halfDays.contains(dayIndex)},
+            onSelectionChanged: open
+                ? (v) => setState(() {
+                      if (v.first) {
+                        halfDays.add(dayIndex);
+                      } else {
+                        halfDays.remove(dayIndex);
+                      }
+                    })
                 : null,
-            icon: const Icon(Icons.add_rounded),
           ),
-        ]),
-      );
+        ),
+      ]),
+    );
+  }
 
   Widget _dayChips(Set<int> selected, {Color? selectedColor, Color? checkColor}) =>
       Wrap(
@@ -1963,12 +2067,21 @@ class _HomePageState extends State<HomePage> {
             tone: Tone.success,
             title: 'Equipe mínima por dia',
             subtitle:
-                'Quantidade mínima de pessoas trabalhando em cada loja nos dias abertos.',
+                'Defina o mínimo de pessoas trabalhando em cada equipe nos dias abertos.',
             children: [
-              _stepper(),
-              const SizedBox(height: 12),
+              if (teamNames.isEmpty)
+                const Padding(
+                  padding: EdgeInsets.only(bottom: 10),
+                  child: Text(
+                    'Cadastre funcionários para definir o mínimo de cada equipe.',
+                    style: TextStyle(fontSize: 12.5, color: AppColors.muted),
+                  ),
+                )
+              else
+                ...teamNames.map(_teamStepper),
+              const SizedBox(height: 2),
               const Text(
-                'Exemplo: com 3 pessoas na loja e mínimo de 2, apenas 1 poderá folgar por dia. Se alguma loja tiver menos pessoas que o mínimo, a geração será bloqueada.',
+                'Exemplo: com 3 pessoas na equipe e mínimo de 2, apenas 1 poderá folgar por dia. Se alguma equipe tiver menos pessoas que o seu mínimo, a geração será bloqueada.',
                 style: TextStyle(
                     fontSize: 12, color: AppColors.muted, height: 1.45),
               ),
@@ -1979,6 +2092,30 @@ class _HomePageState extends State<HomePage> {
                   onPressed: saveDays,
                   icon: const Icon(Icons.save_rounded, size: 19),
                   label: const Text('Salvar equipe mínima'),
+                ),
+              ),
+            ],
+          ),
+          _settingCard(
+            icon: Icons.wb_twilight_rounded,
+            tone: Tone.warning,
+            title: 'Sábado e domingo',
+            subtitle: 'Informe se a loja funciona o dia todo ou só meio período.',
+            children: [
+              _weekendMode(5),
+              _weekendMode(6),
+              const Text(
+                'Quem trabalha em um dia de meio período faz metade da jornada nesse dia, e os demais dias da semana ficam um pouco mais longos para fechar a meta de horas. A escala continua 5×2 (cinco dias de trabalho e dois de folga) e evita combinações que passariam de 10 horas em um dia.',
+                style: TextStyle(
+                    fontSize: 12, color: AppColors.muted, height: 1.45),
+              ),
+              const SizedBox(height: 14),
+              SizedBox(
+                width: double.infinity,
+                child: OutlinedButton.icon(
+                  onPressed: saveDays,
+                  icon: const Icon(Icons.save_rounded, size: 19),
+                  label: const Text('Salvar fim de semana'),
                 ),
               ),
             ],
