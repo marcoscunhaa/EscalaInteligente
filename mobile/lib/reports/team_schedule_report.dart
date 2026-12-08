@@ -71,6 +71,7 @@ class TeamMember {
     required this.states,
     required this.dailyMinutes,
     required this.adjusted,
+    this.totalMinutes,
   });
 
   final String name;
@@ -88,9 +89,13 @@ class TeamMember {
   /// Verdadeiro quando o horário cadastrado foi ajustado para fechar a meta.
   final bool adjusted;
 
+  /// Total de minutos do período já considerando dias de meio período (cada
+  /// semana tem dias inteiros de duração diferente). Nulo = dias × [dailyMinutes].
+  final int? totalMinutes;
+
   int get workedDays => states.where((s) => s == 1).length;
   int get offDays => states.where((s) => s == 0).length;
-  int get plannedMinutes => workedDays * dailyMinutes;
+  int get plannedMinutes => totalMinutes ?? workedDays * dailyMinutes;
   bool get hasSchedule => states.any((s) => s != null);
 }
 
@@ -125,6 +130,7 @@ class TeamScheduleData {
     required List<DateTime> days,
     required List<Map<String, Object?>> employees,
     required List<Map<String, Object?>> assignments,
+    Set<int> halfDays = const {},
     DateTime? generatedAt,
   }) {
     final isoDays = days.map(ScheduleEngine.iso).toList();
@@ -153,6 +159,15 @@ class TeamScheduleData {
         states: [for (final d in isoDays) dates?[d]],
         dailyMinutes: shift['daily_minutes'] as int,
         adjusted: (shift['adjustment_minutes'] as int) != 0,
+        totalMinutes: halfDays.isEmpty
+            ? null
+            : ScheduleEngine.monthMinutes(
+                shift['target_hours'] as int,
+                {
+                  for (final d in isoDays)
+                    if (dates?[d] != null) d: dates![d]!
+                },
+                halfDays),
       ));
     }
     members.sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));

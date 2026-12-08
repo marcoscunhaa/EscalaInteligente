@@ -77,6 +77,56 @@ class ScheduleEngine {
     return offDays.every((day) => !openDays.contains(day) || currentOffCounts[day] < maxOffPerDay);
   }
 
+  /// Limite de horas em um único dia de trabalho (8h + 2h de prorrogação, CLT art. 59).
+  static const int maxDailyMinutes = 600;
+
+  /// Meio período só existe em sábado (5) e domingo (6) em que a loja abre.
+  static Set<int> effectiveHalfDays(Set<int> halfDays, Set<int> openDays) =>
+      halfDays.where((d) => (d == 5 || d == 6) && openDays.contains(d)).toSet();
+
+  /// Mínimo de pessoas trabalhando da equipe [store]: o valor próprio da equipe
+  /// ou, se ela não tiver um, o [fallback] (padrão da empresa).
+  static int minStaffFor(String store, Map<String, int> byStore, int fallback) =>
+      byStore[store] ?? fallback;
+
+  /// Minutos de um dia INTEIRO de trabalho quando a pessoa trabalha [halfWorked]
+  /// dias de meio período na semana. Um meio período vale 0,5 dia; a semana tem
+  /// sempre 5 dias de trabalho, então a meta semanal se divide em (5 − 0,5·k) partes.
+  static int fullDayMinutes(int targetHours, int halfWorked) =>
+      (targetHours * 60 / (5 - 0.5 * halfWorked)).round();
+
+  /// Minutos de um dia de meio período (metade de um dia inteiro).
+  static int halfDayMinutes(int targetHours, int halfWorked) =>
+      (fullDayMinutes(targetHours, halfWorked) / 2).round();
+
+  /// Verdadeiro quando o dia inteiro de trabalho não passa do limite diário.
+  static bool withinDailyLimit(int targetHours, int halfWorked) =>
+      fullDayMinutes(targetHours, halfWorked) <= maxDailyMinutes;
+
+  /// Quantos dos dias trabalhados ([isoDates]) caem em dia de meio período.
+  static int halfDaysWorked(Iterable<String> isoDates, Set<int> halfDays) =>
+      isoDates.where((d) => halfDays.contains(DateTime.parse(d).weekday - 1)).length;
+
+  /// Total de minutos trabalhados no período. [byDate] mapeia data ISO -> 1/0.
+  /// Cada semana é calculada à parte, porque os dias inteiros mudam de duração
+  /// conforme a pessoa trabalha (ou não) em dia de meio período. Em semana
+  /// parcial (fim do período) só os dias gravados entram na conta.
+  static int monthMinutes(int targetHours, Map<String, int> byDate, Set<int> halfDays) {
+    final weeks = <String, List<DateTime>>{};
+    byDate.forEach((day, worked) {
+      if (worked != 1) return;
+      final d = DateTime.parse(day);
+      weeks.putIfAbsent(iso(mondayOf(d)), () => []).add(d);
+    });
+    var total = 0;
+    for (final days in weeks.values) {
+      final half = days.where((d) => halfDays.contains(d.weekday - 1)).length;
+      total += (days.length - half) * fullDayMinutes(targetHours, half) +
+          half * halfDayMinutes(targetHours, half);
+    }
+    return total;
+  }
+
   /// Início padrão do planejamento mensal (segunda-feira, 14/12/2026).
   static final DateTime defaultPlanStart = DateTime(2026, 12, 14);
 
@@ -95,7 +145,7 @@ class ScheduleEngine {
   /// Gera a escala de 1 mês a partir de [start] (segunda-feira), semana a semana,
   /// em uma única transação. A última semana pode ficar parcial: os dias além do
   /// fim do período não são gravados, mas contam para a regra dos seis dias.
-  static Future<List<String>> generateMonth(Database db, DateTime start, Set<int> openDays, {Set<int> priorityDays = const {}, int minStaffPerDay = 1}) async {
+  static Future<List<String>> generateMonth(Database db, DateTime start, Set<int> openDays, {Set<int> priorityDays = const {}, int minStaffPerDay = 1, Map<String, int> minStaffByStore = const {}, Set<int> halfDays = const {}}) async {
     final first = mondayOf(start);
     final end = periodEnd(first);
     final weeks = (end.difference(first).inDays ~/ 7) + 1;
@@ -105,33 +155,36 @@ class ScheduleEngine {
         whereArgs: [iso(first), iso(first.add(Duration(days: weeks * 7 - 1)))]);
       for (var w = 0; w < weeks; w++) {
         warnings.addAll(await _generateWeek(tx, first.add(Duration(days: 7 * w)), openDays,
-          priorityDays: priorityDays, minStaffPerDay: minStaffPerDay, lastDate: end));
+          priorityDays: priorityDays, minStaffPerDay: minStaffPerDay,
+          minStaffByStore: minStaffByStore, halfDays: halfDays, lastDate: end));
       }
     });
     return warnings.toList();
   }
 
-  static Future<List<String>> generate(Database db, DateTime monday, Set<int> openDays, {Set<int> priorityDays = const {}, int minStaffPerDay = 1}) async {
+  static Future<List<String>> generate(Database db, DateTime monday, Set<int> openDays, {Set<int> priorityDays = const {}, int minStaffPerDay = 1, Map<String, int> minStaffByStore = const {}, Set<int> halfDays = const {}}) async {
     List<String> result = [];
     await db.transaction((tx) async {
-      result = await _generateWeek(tx, monday, openDays, priorityDays: priorityDays, minStaffPerDay: minStaffPerDay);
+      result = await _generateWeek(tx, monday, openDays, priorityDays: priorityDays, minStaffPerDay: minStaffPerDay, minStaffByStore: minStaffByStore, halfDays: halfDays);
     });
     return result;
   }
 
-  static Future<List<String>> _generateWeek(DatabaseExecutor db, DateTime monday, Set<int> openDays, {Set<int> priorityDays = const {}, int minStaffPerDay = 1, DateTime? lastDate}) async {
+  static Future<List<String>> _generateWeek(DatabaseExecutor db, DateTime monday, Set<int> openDays, {Set<int> priorityDays = const {}, int minStaffPerDay = 1, Map<String, int> minStaffByStore = const {}, Set<int> halfDays = const {}, DateTime? lastDate}) async {
     if (openDays.length < 5) throw StateError('A loja precisa funcionar em pelo menos cinco dias.');
     final people = await db.query('employees', where: 'active=1', orderBy: 'store,name');
     if (people.isEmpty) throw StateError('Cadastre funcionários antes de gerar a escala.');
-    if (minStaffPerDay < 1) throw StateError('O mínimo de funcionários por dia deve ser pelo menos 1.');
+    if (minStaffPerDay < 1 || minStaffByStore.values.any((v) => v < 1)) throw StateError('O mínimo de funcionários por dia deve ser pelo menos 1.');
+    final halfSet = effectiveHalfDays(halfDays, openDays);
     final teamSizes = <String, int>{};
     for (final person in people) {
       final store = person['store'] as String;
       teamSizes[store] = (teamSizes[store] ?? 0) + 1;
     }
     for (final entry in teamSizes.entries) {
-      if (entry.value < minStaffPerDay) {
-        throw StateError('A loja ' + entry.key + ' tem ' + entry.value.toString() + ' funcionário(s), mas o mínimo configurado é ' + minStaffPerDay.toString() + '. Ajuste a regra ou cadastre mais pessoas.');
+      final minimum = minStaffFor(entry.key, minStaffByStore, minStaffPerDay);
+      if (entry.value < minimum) {
+        throw StateError('A equipe ' + entry.key + ' tem ' + entry.value.toString() + ' funcionário(s), mas o mínimo configurado é ' + minimum.toString() + '. Ajuste a regra ou cadastre mais pessoas.');
       }
     }
     final warnings = <String>[];
@@ -145,7 +198,8 @@ class ScheduleEngine {
         final id = e['id'] as int;
         final store = e['store'] as String;
         final offCounts = offCountsByStore.putIfAbsent(store, () => List.filled(7, 0));
-        final maxOffPerDay = teamSizes[store]! - minStaffPerDay;
+        final maxOffPerDay = teamSizes[store]! - minStaffFor(store, minStaffByStore, minStaffPerDay);
+        final targetHours = (e['target_hours'] as num?)?.toInt() ?? 42;
         final options = <Map<String, Object?>>[];
 
         final outside = await tx.query('assignments', columns: ['work_date'],
@@ -159,6 +213,9 @@ class ScheduleEngine {
             final work = List.generate(7, (i) => i).where((i) => !off.contains(i)).toSet();
             if (work.length != 5 || work.any((day) => !openDays.contains(day))) continue;
             if (!respectsMinimumStaffing(off, offCounts, maxOffPerDay, openDays)) continue;
+            // Meio período: cada dia de meio período trabalhado vale 0,5 dia, então os
+            // dias inteiros da semana ficam mais longos para fechar a meta semanal.
+            if (!withinDailyLimit(targetHours, work.where(halfSet.contains).length)) continue;
             final dates = List.generate(7, (i) => monday.add(Duration(days: i)))
               .where((d) => work.contains(d.weekday - 1)).map(iso).toList();
             if (sixDayViolation([...outsideDates, ...dates]) != null) continue;
@@ -199,6 +256,7 @@ class ScheduleEngine {
       // Final safeguard: never commit a generated week that violates the configured
       // minimum staffing level, including when an employee had no valid combination.
       for (final entry in teamSizes.entries) {
+        final minimum = minStaffFor(entry.key, minStaffByStore, minStaffPerDay);
         for (final dayIndex in openDays) {
           final day = monday.add(Duration(days: dayIndex));
           if (lastDate != null && day.isAfter(lastDate)) continue;
@@ -208,8 +266,11 @@ class ScheduleEngine {
             [entry.key, date],
           );
           final working = (result.first['staff_count'] as num).toInt();
-          if (working < minStaffPerDay) {
-            throw StateError('Não foi possível manter o mínimo de $minStaffPerDay funcionário(s) na loja ${entry.key} em $date. Ajuste a escala ou a quantidade mínima.');
+          if (working < minimum) {
+            final halfHint = halfSet.isEmpty
+                ? ''
+                : ' Com meio período no fim de semana, cada pessoa só consegue trabalhar alguns dias de fim de semana sem passar de ${maxDailyMinutes ~/ 60} horas por dia; reduza o mínimo da equipe, use a meta de 40 horas ou deixe o fim de semana em dia normal.';
+            throw StateError('Não foi possível manter o mínimo de $minimum funcionário(s) na equipe ${entry.key} em $date. Ajuste a escala ou a quantidade mínima.$halfHint');
           }
         }
       }
@@ -217,38 +278,104 @@ class ScheduleEngine {
     return warnings;
   }
 
-  static Future<String?> swap(Database db, int a, int b, DateTime date) async {
-    if (a == b) return 'Selecione duas pessoas diferentes.';
-    return db.transaction((tx) async {
-      final people = await tx.query('employees', where: 'id IN (?,?)', whereArgs: [a, b]);
-      if (people.length != 2) return 'Funcionário não encontrado.';
-      if (people[0]['store'] != people[1]['store']) return 'A troca só pode ocorrer entre pessoas da mesma loja.';
-      final day = iso(date);
-      final rows = await tx.query('assignments', where: 'employee_id IN (?,?) AND work_date=?', whereArgs: [a, b, day]);
-      if (rows.length != 2) return 'Gere a escala do mês antes da troca.';
-      final wa = rows.firstWhere((r) => r['employee_id'] == a)['worked'] as int;
-      final wb = rows.firstWhere((r) => r['employee_id'] == b)['worked'] as int;
-      if (wa == wb) return 'Um funcionário precisa trabalhar e o outro estar de folga.';
-      await tx.update('assignments', {'worked': wb}, where: 'employee_id=? AND work_date=?', whereArgs: [a, day]);
-      await tx.update('assignments', {'worked': wa}, where: 'employee_id=? AND work_date=?', whereArgs: [b, day]);
-
-      for (final id in [a, b]) {
-        final monday = mondayOf(date), sunday = monday.add(const Duration(days: 6));
-        final week = await tx.query('assignments', columns: ['work_date'],
-          where: 'employee_id=? AND work_date BETWEEN ? AND ? AND worked=1', whereArgs: [id, iso(monday), iso(sunday)]);
-        final all = await tx.query('assignments', columns: ['work_date'],
-          where: 'employee_id=? AND worked=1', whereArgs: [id]);
-        final stored = await tx.query('assignments', columns: ['work_date'],
-          where: 'employee_id=? AND work_date BETWEEN ? AND ?', whereArgs: [id, iso(monday), iso(sunday)]);
-        // Semana completa: exatamente 5 dias; semana parcial (fim do mês): no máximo 5.
-        final weekBroken = stored.length >= 7 ? week.length != 5 : week.length > 5;
-        if (weekBroken || sixDayViolation(all.map((r) => r['work_date'] as String).toList()) != null) {
-          await tx.update('assignments', {'worked': wa}, where: 'employee_id=? AND work_date=?', whereArgs: [a, day]);
-          await tx.update('assignments', {'worked': wb}, where: 'employee_id=? AND work_date=?', whereArgs: [b, day]);
-          return 'Troca bloqueada: quebraria o 5×2 ou criaria seis dias consecutivos.';
-        }
-      }
-      return null;
-    });
+  /// Valida os estados (1 = trabalha, 0 = folga) de A e B nos dois dias da troca.
+  /// Em [firstDay] uma pessoa trabalha e a outra folga; em [secondDay] é o contrário,
+  /// ou seja, quem folga num dia trabalha no outro. Retorna a mensagem de erro ou null.
+  static String? validateExchangeStates({
+    required int aFirst,
+    required int bFirst,
+    required int aSecond,
+    required int bSecond,
+  }) {
+    if (aFirst == bFirst) return 'No primeiro dia, uma pessoa precisa trabalhar e a outra estar de folga.';
+    if (aSecond == bSecond) return 'No segundo dia, uma pessoa precisa trabalhar e a outra estar de folga.';
+    if (aFirst == aSecond) {
+      return 'Quem folga em um dia precisa trabalhar no outro. Escolha dois dias em que as folgas se alternam.';
+    }
+    return null;
   }
+
+  /// Semana completa (7 dias gravados): exatamente 5 dias de trabalho.
+  /// Semana parcial (início/fim do período): no máximo 5.
+  static bool weekKeepsFiveDays({required int workedDays, required int storedDays}) =>
+      storedDays >= 7 ? workedDays == 5 : workedDays <= 5;
+
+  /// Troca de folga entre duas pessoas da mesma loja, sempre em DOIS dias da mesma
+  /// semana: em [firstDay] uma trabalha e a outra folga, e em [secondDay] acontece o
+  /// contrário. Assim cada pessoa continua com cinco dias de trabalho na semana.
+  /// Retorna null quando a troca foi aplicada, ou a mensagem do motivo da recusa
+  /// (nesse caso nada é alterado).
+  static Future<String?> swap(Database db, int a, int b, DateTime firstDay, DateTime secondDay, {Set<int> halfDays = const {}}) async {
+    if (a == b) return 'Selecione duas pessoas diferentes.';
+    final x = DateTime(firstDay.year, firstDay.month, firstDay.day);
+    final y = DateTime(secondDay.year, secondDay.month, secondDay.day);
+    final dayX = iso(x), dayY = iso(y);
+    if (dayX == dayY) return 'Escolha dois dias diferentes para a troca.';
+    if (iso(mondayOf(x)) != iso(mondayOf(y))) {
+      return 'Os dois dias da troca precisam estar na mesma semana (segunda a domingo).';
+    }
+    try {
+      await db.transaction((tx) async {
+        final people = await tx.query('employees', where: 'id IN (?,?)', whereArgs: [a, b]);
+        if (people.length != 2) throw _SwapRejected('Funcionário não encontrado.');
+        if (people[0]['store'] != people[1]['store']) {
+          throw _SwapRejected('A troca só pode ocorrer entre pessoas da mesma loja.');
+        }
+        String nameOf(int id) => people.firstWhere((p) => p['id'] == id)['name'] as String;
+        int targetOf(int id) => (people.firstWhere((p) => p['id'] == id)['target_hours'] as num?)?.toInt() ?? 42;
+
+        final rows = await tx.query('assignments',
+          where: 'employee_id IN (?,?) AND work_date IN (?,?)', whereArgs: [a, b, dayX, dayY]);
+        if (rows.length != 4) throw _SwapRejected('Gere a escala do mês antes da troca.');
+        int worked(int id, String day) =>
+          rows.firstWhere((r) => r['employee_id'] == id && r['work_date'] == day)['worked'] as int;
+
+        final problem = validateExchangeStates(
+          aFirst: worked(a, dayX), bFirst: worked(b, dayX),
+          aSecond: worked(a, dayY), bSecond: worked(b, dayY),
+        );
+        if (problem != null) throw _SwapRejected(problem);
+
+        for (final id in [a, b]) {
+          for (final day in [dayX, dayY]) {
+            await tx.update('assignments', {'worked': 1 - worked(id, day)},
+              where: 'employee_id=? AND work_date=?', whereArgs: [id, day]);
+          }
+        }
+
+        // Rede de segurança: confere o resultado final. Se algo falhar, a exceção
+        // desfaz a transação inteira e nenhuma alteração é gravada.
+        final monday = mondayOf(x), sunday = monday.add(const Duration(days: 6));
+        for (final id in [a, b]) {
+          final week = await tx.query('assignments', columns: ['work_date'],
+            where: 'employee_id=? AND work_date BETWEEN ? AND ? AND worked=1', whereArgs: [id, iso(monday), iso(sunday)]);
+          final stored = await tx.query('assignments', columns: ['work_date'],
+            where: 'employee_id=? AND work_date BETWEEN ? AND ?', whereArgs: [id, iso(monday), iso(sunday)]);
+          if (!weekKeepsFiveDays(workedDays: week.length, storedDays: stored.length)) {
+            throw _SwapRejected('Troca bloqueada: ${nameOf(id)} deixaria de ter cinco dias de trabalho na semana (5×2).');
+          }
+          // Meio período: trocar o dia pode mudar quantos meios períodos a pessoa faz
+          // na semana e, com isso, o tamanho dos dias inteiros (limite diário).
+          if (stored.length >= 7 &&
+              !withinDailyLimit(targetOf(id), halfDaysWorked(week.map((r) => r['work_date'] as String), halfDays))) {
+            throw _SwapRejected('Troca bloqueada: ${nameOf(id)} passaria de ${maxDailyMinutes ~/ 60} horas em um dia de trabalho para fechar a meta semanal.');
+          }
+          final all = await tx.query('assignments', columns: ['work_date'],
+            where: 'employee_id=? AND worked=1', whereArgs: [id]);
+          if (sixDayViolation(all.map((r) => r['work_date'] as String).toList()) != null) {
+            throw _SwapRejected('Troca bloqueada: ${nameOf(id)} ficaria com seis dias seguidos de trabalho.');
+          }
+        }
+      });
+      return null;
+    } on _SwapRejected catch (e) {
+      return e.message;
+    }
+  }
+}
+
+/// Recusa de uma troca: lançada dentro da transação para desfazer qualquer alteração.
+class _SwapRejected implements Exception {
+  _SwapRejected(this.message);
+  final String message;
 }

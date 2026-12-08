@@ -205,11 +205,11 @@ class MainWindow(QMainWindow):
         self.schedule_table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch); self.schedule_table.setEditTriggers(QAbstractItemView.NoEditTriggers)
         inside.addWidget(self.schedule_table)
         swaprow=QHBoxLayout()
-        self.swap_a=QComboBox(); self.swap_b=QComboBox(); self.swap_day_combo=QComboBox()
-        swaprow.addWidget(QLabel("Trocar folga/trabalho:")); swaprow.addWidget(self.swap_a,2); swaprow.addWidget(self.swap_b,2); swaprow.addWidget(self.swap_day_combo,1)
+        self.swap_a=QComboBox(); self.swap_b=QComboBox(); self.swap_day_combo=QComboBox(); self.swap_day2_combo=QComboBox()
+        swaprow.addWidget(QLabel("Trocar folga/trabalho:")); swaprow.addWidget(self.swap_a,2); swaprow.addWidget(self.swap_b,2); swaprow.addWidget(self.swap_day_combo,1); swaprow.addWidget(QLabel("⇄")); swaprow.addWidget(self.swap_day2_combo,1)
         swap=QPushButton("Aplicar troca"); swap.clicked.connect(self.apply_swap); swaprow.addWidget(swap)
         inside.addLayout(swaprow); v.addWidget(box)
-        hint=QLabel("Trocas são aceitas somente quando mantêm cinco dias de trabalho para cada pessoa e não criam sequência de seis dias consecutivos.")
+        hint=QLabel("A troca envolve dois dias da mesma semana: em um dia uma pessoa trabalha e a outra folga, e no outro dia é o contrário. É aceita somente quando mantém cinco dias de trabalho para cada pessoa e não cria seis dias consecutivos.")
         hint.setObjectName("hint"); hint.setWordWrap(True); v.addWidget(hint)
         self.week_date.dateChanged.connect(self.refresh_schedule)
     def current_week(self):
@@ -243,8 +243,11 @@ class MainWindow(QMainWindow):
         for e in employees:
             label=f'{e["name"]} · {e["store"]}'
             self.swap_a.addItem(label,e["id"]); self.swap_b.addItem(label,e["id"])
-        self.swap_day_combo.clear()
-        for d in days: self.swap_day_combo.addItem(f"{DAY_SHORT[d.weekday()]} {d.strftime('%d/%m')}",d.isoformat())
+        self.swap_day_combo.clear(); self.swap_day2_combo.clear()
+        for d in days:
+            label=f"{DAY_SHORT[d.weekday()]} {d.strftime('%d/%m')}"
+            self.swap_day_combo.addItem(label,d.isoformat()); self.swap_day2_combo.addItem(label,d.isoformat())
+        if self.swap_day2_combo.count()>1: self.swap_day2_combo.setCurrentIndex(1)
         self.week_label.setText(f"Semana: {days[0].strftime('%d/%m/%Y')} a {days[-1].strftime('%d/%m/%Y')}")
     def generate_schedule(self):
         days=self.current_week(); open_days=self.get_open_days()
@@ -279,29 +282,37 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self,"Escala gerada com alertas","A escala 5×2 foi criada, mas a jornada não fecha a meta para:\n\n"+"\n".join(warnings)+"\n\nAjuste os períodos de trabalho no cadastro.")
         else: QMessageBox.information(self,"Pronto","Escala semanal gerada com cinco dias de trabalho e dois dias de descanso.")
     def apply_swap(self):
-        a=self.swap_a.currentData(); b=self.swap_b.currentData(); day=self.swap_day_combo.currentData()
-        if not a or not b or a==b or not day:
+        a=self.swap_a.currentData(); b=self.swap_b.currentData()
+        d1=self.swap_day_combo.currentData(); d2=self.swap_day2_combo.currentData()
+        if not a or not b or a==b:
             QMessageBox.warning(self,"Troca inválida","Selecione dois funcionários diferentes."); return
+        if not d1 or not d2 or d1==d2:
+            QMessageBox.warning(self,"Troca inválida","Escolha dois dias diferentes da mesma semana."); return
+        week=self.current_week(); week_iso=[x.isoformat() for x in week]
         with db() as c:
             ea=c.execute("SELECT * FROM employees WHERE id=?",(a,)).fetchone()
             eb=c.execute("SELECT * FROM employees WHERE id=?",(b,)).fetchone()
-            ra=c.execute("SELECT worked FROM assignments WHERE employee_id=? AND work_date=?",(a,day)).fetchone()
-            rb=c.execute("SELECT worked FROM assignments WHERE employee_id=? AND work_date=?",(b,day)).fetchone()
-            if not ra or not rb:
-                QMessageBox.warning(self,"Escala não gerada","Gere a escala da semana antes de realizar trocas."); return
-            if ra["worked"]==rb["worked"]:
-                QMessageBox.warning(self,"Sem alteração","Um funcionário precisa estar de folga e o outro trabalhando nesse dia."); return
             if ea["store"]!=eb["store"]:
                 QMessageBox.warning(self,"Lojas diferentes","A troca só pode ocorrer entre funcionários da mesma loja."); return
-            c.execute("UPDATE assignments SET worked=? WHERE employee_id=? AND work_date=?",(rb["worked"],a,day))
-            c.execute("UPDATE assignments SET worked=? WHERE employee_id=? AND work_date=?",(ra["worked"],b,day))
-            week=self.current_week()
+            def worked(eid,day):
+                r=c.execute("SELECT worked FROM assignments WHERE employee_id=? AND work_date=?",(eid,day)).fetchone()
+                return None if r is None else r["worked"]
+            st={(eid,day):worked(eid,day) for eid in (a,b) for day in (d1,d2)}
+            if any(v is None for v in st.values()):
+                QMessageBox.warning(self,"Escala não gerada","Gere a escala da semana antes de realizar trocas."); return
+            if st[(a,d1)]==st[(b,d1)] or st[(a,d2)]==st[(b,d2)]:
+                QMessageBox.warning(self,"Sem alteração","Em cada um dos dois dias, uma pessoa precisa estar de folga e a outra trabalhando."); return
+            if st[(a,d1)]==st[(a,d2)]:
+                QMessageBox.warning(self,"Troca inválida","Quem folga em um dia precisa trabalhar no outro. Escolha dois dias em que as folgas se alternam."); return
             for eid in (a,b):
-                rows=c.execute("SELECT work_date FROM assignments WHERE employee_id=? AND work_date BETWEEN ? AND ? AND worked=1",(eid,week[0].isoformat(),week[-1].isoformat())).fetchall()
+                for day in (d1,d2):
+                    c.execute("UPDATE assignments SET worked=? WHERE employee_id=? AND work_date=?",(1-st[(eid,day)],eid,day))
+            for eid in (a,b):
+                rows=c.execute("SELECT work_date FROM assignments WHERE employee_id=? AND work_date BETWEEN ? AND ? AND worked=1",(eid,week_iso[0],week_iso[-1])).fetchall()
                 dates=[date.fromisoformat(x["work_date"]) for x in rows]
                 if len(dates)!=5 or consecutive_violation(dates):
-                    c.execute("UPDATE assignments SET worked=? WHERE employee_id=? AND work_date=?",(ra["worked"] if eid==a else rb["worked"],eid,day))
-                    c.execute("UPDATE assignments SET worked=? WHERE employee_id=? AND work_date=?",(rb["worked"] if eid==a else ra["worked"],eid,day))
+                    for (e2,day),old in st.items():
+                        c.execute("UPDATE assignments SET worked=? WHERE employee_id=? AND work_date=?",(old,e2,day))
                     QMessageBox.warning(self,"Troca bloqueada","Essa troca quebraria a regra 5×2 ou criaria seis dias consecutivos. Nenhuma alteração foi aplicada."); return
         self.refresh_schedule(); QMessageBox.information(self,"Troca aplicada","A troca foi realizada e validada.")
     def build_settings(self):

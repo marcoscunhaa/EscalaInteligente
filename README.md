@@ -19,7 +19,7 @@ O banco `escala.db` é criado automaticamente na primeira execução e fica na p
 - Nome, função, loja, dois períodos de horário (ou um único período) e meta semanal.
 - Configuração dos dias de funcionamento da loja.
 - Geração semanal com cinco dias de trabalho e dois dias de descanso.
-- Troca entre funcionários da mesma loja, com validação para manter cinco dias de trabalho e bloquear seis dias consecutivos.
+- Troca de folga entre funcionários da mesma loja em dois dias da mesma semana (quem folga em um dia trabalha no outro), com validação para manter cinco dias de trabalho e bloquear seis dias consecutivos.
 - Exportação da escala semanal em PDF.
 
 ## Importante: jornada e regras trabalhistas
