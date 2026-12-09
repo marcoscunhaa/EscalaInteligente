@@ -17,12 +17,12 @@ class LocalDatabase {
     dataDirectory = folder.path;
     _db = await openDatabase(
       p.join(folder.path, 'escala.db'),
-      version: 5,
+      version: 6,
       onConfigure: (db) async => db.execute('PRAGMA foreign_keys = ON'),
       onCreate: (db, version) async {
         await db.execute('CREATE TABLE employees(id INTEGER PRIMARY KEY AUTOINCREMENT,name TEXT NOT NULL,role TEXT NOT NULL,store TEXT NOT NULL,shift1_start TEXT NOT NULL,shift1_end TEXT NOT NULL,shift2_start TEXT,shift2_end TEXT,target_hours REAL NOT NULL DEFAULT 42,active INTEGER NOT NULL DEFAULT 1)');
         await db.execute('CREATE TABLE assignments(id INTEGER PRIMARY KEY AUTOINCREMENT,employee_id INTEGER NOT NULL,work_date TEXT NOT NULL,worked INTEGER NOT NULL CHECK(worked IN (0,1)),UNIQUE(employee_id,work_date),FOREIGN KEY(employee_id) REFERENCES employees(id))');
-        await db.execute('CREATE TABLE settings(id INTEGER PRIMARY KEY CHECK(id=1),open_days TEXT NOT NULL,target_hours REAL NOT NULL DEFAULT 42,priority_days TEXT NOT NULL DEFAULT \'[]\',min_staff_per_day INTEGER NOT NULL DEFAULT 1,half_days TEXT NOT NULL DEFAULT \'[]\')');
+        await db.execute('CREATE TABLE settings(id INTEGER PRIMARY KEY CHECK(id=1),open_days TEXT NOT NULL,target_hours REAL NOT NULL DEFAULT 42,priority_days TEXT NOT NULL DEFAULT \'[]\',min_staff_per_day INTEGER NOT NULL DEFAULT 1,half_days TEXT NOT NULL DEFAULT \'[]\',extra_week TEXT NOT NULL DEFAULT \'interval\',extra_weekend TEXT NOT NULL DEFAULT \'end\')');
         await _createStoreSettings(db);
         await db.insert('settings', {'id':1,'open_days':'[0,1,2,3,4,5,6]','target_hours':42,'priority_days':'[]','min_staff_per_day':1});
         await _createSwapHistory(db);
@@ -48,6 +48,16 @@ class LocalDatabase {
             await db.execute("ALTER TABLE settings ADD COLUMN half_days TEXT NOT NULL DEFAULT '[]'");
           }
           await _createStoreSettings(db);
+        }
+        if (oldVersion < 6) {
+          // Onde incrementar os minutos extras: semana (intervalo/fim/início) e meio período (fim/início).
+          final cols = await db.rawQuery('PRAGMA table_info(settings)');
+          if (!cols.any((c) => c['name'] == 'extra_week')) {
+            await db.execute("ALTER TABLE settings ADD COLUMN extra_week TEXT NOT NULL DEFAULT 'interval'");
+          }
+          if (!cols.any((c) => c['name'] == 'extra_weekend')) {
+            await db.execute("ALTER TABLE settings ADD COLUMN extra_weekend TEXT NOT NULL DEFAULT 'end'");
+          }
         }
       },
     );

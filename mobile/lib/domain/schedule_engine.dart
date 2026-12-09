@@ -1,5 +1,55 @@
 import 'package:sqflite/sqflite.dart';
 
+/// Onde entram os minutos extras necessários para fechar a meta semanal.
+enum ExtraPlacement {
+  /// Reduz o intervalo (só o que passa de 1 h); o que sobrar vai para a saída.
+  interval,
+
+  /// Estende o fim do expediente.
+  end,
+
+  /// Antecipa a entrada: a jornada começa mais cedo.
+  start;
+
+  static ExtraPlacement parse(Object? value, ExtraPlacement fallback) {
+    for (final p in ExtraPlacement.values) {
+      if (p.name == value) return p;
+    }
+    return fallback;
+  }
+}
+
+/// Escolha do usuário sobre onde incrementar os minutos extras.
+///
+/// - [week]: dias inteiros de trabalho (com intervalo): intervalo, fim ou início do expediente.
+/// - [weekend]: dia de meio período (sábado/domingo): é um período contínuo, sem
+///   intervalo, então só cabe depois (fim) ou antes (início) do expediente.
+///
+/// O padrão (intervalo na semana, fim no meio período) preserva o comportamento anterior.
+class ExtraMinutesPrefs {
+  const ExtraMinutesPrefs({
+    this.week = ExtraPlacement.interval,
+    this.weekend = ExtraPlacement.end,
+  });
+
+  final ExtraPlacement week;
+  final ExtraPlacement weekend;
+
+  /// Meio período não tem intervalo: qualquer valor diferente de "início" vira "fim".
+  ExtraPlacement get weekendPlacement =>
+      weekend == ExtraPlacement.start ? ExtraPlacement.start : ExtraPlacement.end;
+
+  ExtraMinutesPrefs copyWith({ExtraPlacement? week, ExtraPlacement? weekend}) =>
+      ExtraMinutesPrefs(week: week ?? this.week, weekend: weekend ?? this.weekend);
+
+  @override
+  bool operator ==(Object other) =>
+      other is ExtraMinutesPrefs && other.week == week && other.weekendPlacement == weekendPlacement;
+
+  @override
+  int get hashCode => Object.hash(week, weekendPlacement);
+}
+
 class ScheduleEngine {
   static DateTime mondayOf(DateTime d) => DateTime(d.year, d.month, d.day).subtract(Duration(days: d.weekday - 1));
   static String iso(DateTime d) => d.toIso8601String().substring(0, 10);
@@ -13,7 +63,12 @@ class ScheduleEngine {
   /// a pessoa trabalha na mesma semana: cada um deles vale 0,5 dia, então os dias
   /// inteiros ficam mais longos (ver [fullDayMinutes]). Se sobra tempo a cumprir,
   /// primeiro encurta o intervalo (só o que passar de 1 h) e o resto vai para a saída.
-  static Map<String, Object?> effectiveShift(Map<String, Object?> employee, {int halfWorked = 0}) {
+  ///
+  /// [prefs] define onde entram os minutos que faltam: no intervalo (padrão), no fim
+  /// do expediente ou antes dele, antecipando a entrada. Só vale para dias inteiros
+  /// com acréscimo; quando a jornada precisa ser reduzida, a redução continua no fim.
+  static Map<String, Object?> effectiveShift(Map<String, Object?> employee,
+      {int halfWorked = 0, ExtraMinutesPrefs prefs = const ExtraMinutesPrefs()}) {
     final start1 = employee['shift1_start'] as String;
     final end1 = employee['shift1_end'] as String;
     final start2 = employee['shift2_start'] as String?;
@@ -24,21 +79,32 @@ class ScheduleEngine {
     final target = (employee['target_hours'] as num?)?.toInt() ?? 42;
     final targetDaily = fullDayMinutes(target, halfWorked);
     final delta = targetDaily - base;
+    var effectiveStart1 = start1;
     var effectiveStart2 = start2;
     var effectiveEnd1 = end1;
     var effectiveEnd2 = end2;
     var lunchReduction = 0;
     var endExtension = 0;
+    var startExtension = 0;
 
-    if (delta > 0 && start2 != null && end2 != null) {
+    if (delta > 0 && prefs.week == ExtraPlacement.start) {
+      // Jornada começa mais cedo: o intervalo e a saída ficam como cadastrados.
+      startExtension = delta;
+      effectiveStart1 = _clock(_minutes(start1) - startExtension);
+    } else if (delta > 0 && prefs.week == ExtraPlacement.interval && start2 != null && end2 != null) {
       final gap = _minutes(start2) - _minutes(end1);
       lunchReduction = gap > 60 ? (delta < gap - 60 ? delta : gap - 60) : 0;
       effectiveStart2 = _clock(_minutes(start2) - lunchReduction);
       endExtension = delta - lunchReduction;
       effectiveEnd2 = _clock(_minutes(end2) + endExtension);
     } else if (delta > 0) {
+      // Fim do expediente (ou turno contínuo, que não tem intervalo para reduzir).
       endExtension = delta;
-      effectiveEnd1 = _clock(_minutes(end1) + endExtension);
+      if (start2 != null && end2 != null) {
+        effectiveEnd2 = _clock(_minutes(end2) + endExtension);
+      } else {
+        effectiveEnd1 = _clock(_minutes(end1) + endExtension);
+      }
     } else if (delta < 0) {
       var reduction = -delta;
       if (start2 != null && end2 != null && second > 0) {
@@ -57,20 +123,50 @@ class ScheduleEngine {
       }
     }
     return {
-      'start1': start1, 'end1': effectiveEnd1, 'start2': effectiveStart2, 'end2': effectiveEnd2,
+      'start1': effectiveStart1, 'end1': effectiveEnd1, 'start2': effectiveStart2, 'end2': effectiveEnd2,
       'base_minutes': base, 'daily_minutes': targetDaily, 'target_hours': target,
       'adjustment_minutes': delta, 'lunch_reduction': lunchReduction,
-      'end_extension': endExtension, 'weekly_minutes': target * 60, 'half_worked': halfWorked,
+      'end_extension': endExtension, 'start_extension': startExtension,
+      'weekly_minutes': target * 60, 'half_worked': halfWorked,
     };
   }
 
-  /// Horário do dia de MEIO PERÍODO: um período contínuo, a partir da entrada
-  /// cadastrada, com metade de um dia inteiro ([halfDayMinutes]).
-  static Map<String, Object?> halfDayShift(Map<String, Object?> employee, int halfWorked) {
+  /// Horário do dia de MEIO PERÍODO: um período contínuo, sem intervalo, com metade
+  /// de um dia inteiro ([halfDayMinutes]).
+  ///
+  /// O bloco-base é a metade da jornada cadastrada, a partir da entrada cadastrada.
+  /// Os minutos que passam disso ('extra_minutes') entram, conforme [prefs], depois
+  /// do bloco-base (fim do expediente, padrão) ou antes dele (entrada antecipada).
+  static Map<String, Object?> halfDayShift(Map<String, Object?> employee, int halfWorked,
+      {ExtraMinutesPrefs prefs = const ExtraMinutesPrefs()}) {
     final start = employee['shift1_start'] as String;
     final target = (employee['target_hours'] as num?)?.toInt() ?? 42;
     final minutes = halfDayMinutes(target, halfWorked);
-    return {'start': start, 'end': _clock(_minutes(start) + minutes), 'minutes': minutes};
+    final end1 = employee['shift1_end'] as String;
+    final start2 = employee['shift2_start'] as String?;
+    final end2 = employee['shift2_end'] as String?;
+    final registered = (_minutes(end1) - _minutes(start)) +
+        (start2 == null || end2 == null ? 0 : _minutes(end2) - _minutes(start2));
+    final baseHalf = (registered / 2).round();
+    final extra = minutes > baseHalf ? minutes - baseHalf : 0;
+    final earlier = extra > 0 && prefs.weekendPlacement == ExtraPlacement.start;
+    return {
+      'start': earlier ? _clock(_minutes(start) - extra) : start,
+      'end': earlier ? _clock(_minutes(start) + baseHalf) : _clock(_minutes(start) + minutes),
+      'minutes': minutes,
+      'extra_minutes': extra,
+      'start_extension': earlier ? extra : 0,
+      'end_extension': earlier ? 0 : extra,
+    };
+  }
+
+  /// Aviso do ajuste do dia de meio período, ou nulo se não há minutos extras.
+  static String? halfAdjustmentNote(Map<String, Object?> half) {
+    final start = half['start_extension'] as int;
+    final end = half['end_extension'] as int;
+    if (start > 0) return 'Meio período: entrada antecipada em $start min.';
+    if (end > 0) return 'Meio período: saída estendida em $end min.';
+    return null;
   }
 
   /// Texto do aviso de ajuste do horário, com os minutos exatos que entram na rotina:
@@ -78,6 +174,8 @@ class ScheduleEngine {
   static String? adjustmentNote(Map<String, Object?> shift) {
     final delta = shift['adjustment_minutes'] as int;
     if (delta == 0) return null;
+    final startExtension = (shift['start_extension'] as int?) ?? 0;
+    if (startExtension > 0) return 'Entrada antecipada em $startExtension min para completar a meta.';
     final lunch = shift['lunch_reduction'] as int;
     final extension = shift['end_extension'] as int;
     if (lunch > 0 && extension > 0) {
@@ -95,7 +193,8 @@ class ScheduleEngine {
   /// 1 ou 2 dias de meio período. [byDate] mapeia data ISO -> 1 (trabalha) / 0 (folga).
   /// Sem escala gerada devolve só o horário normal. Mesmo agrupamento por semana de
   /// [monthMinutes], então os horários batem com as horas totais.
-  static List<ShiftPlan> shiftPlans(Map<String, Object?> employee, Map<String, int> byDate, Set<int> halfDays) {
+  static List<ShiftPlan> shiftPlans(Map<String, Object?> employee, Map<String, int> byDate, Set<int> halfDays,
+      {ExtraMinutesPrefs prefs = const ExtraMinutesPrefs()}) {
     final workedByWeek = <String, List<String>>{};
     byDate.forEach((day, worked) {
       final monday = iso(mondayOf(DateTime.parse(day)));
@@ -116,13 +215,13 @@ class ScheduleEngine {
     if (weeksByHalf.isEmpty) weeksByHalf[0] = 0;
     final keys = weeksByHalf.keys.toList()..sort();
     return [
-      for (final half in keys) _planFor(employee, half, weeksByHalf[half]!, (halfWeekdaysByHalf[half] ?? <int>{}).toList()..sort())
+      for (final half in keys) _planFor(employee, half, weeksByHalf[half]!, (halfWeekdaysByHalf[half] ?? <int>{}).toList()..sort(), prefs)
     ];
   }
 
-  static ShiftPlan _planFor(Map<String, Object?> employee, int half, int weeks, List<int> halfWeekdays) {
-    final shift = effectiveShift(employee, halfWorked: half);
-    final halfShift = half > 0 ? halfDayShift(employee, half) : null;
+  static ShiftPlan _planFor(Map<String, Object?> employee, int half, int weeks, List<int> halfWeekdays, ExtraMinutesPrefs prefs) {
+    final shift = effectiveShift(employee, halfWorked: half, prefs: prefs);
+    final halfShift = half > 0 ? halfDayShift(employee, half, prefs: prefs) : null;
     return ShiftPlan(
       halfWorked: half,
       weeks: weeks,
@@ -135,6 +234,7 @@ class ScheduleEngine {
       note: adjustmentNote(shift),
       halfPeriod: halfShift == null ? null : '${halfShift['start']} - ${halfShift['end']}',
       halfMinutes: halfShift == null ? null : halfShift['minutes'] as int,
+      halfNote: halfShift == null ? null : halfAdjustmentNote(halfShift),
       adjustmentMinutes: shift['adjustment_minutes'] as int,
     );
   }
@@ -259,7 +359,7 @@ class ScheduleEngine {
   /// Gera a escala de 1 mês a partir de [start] (segunda-feira), semana a semana,
   /// em uma única transação. A última semana pode ficar parcial: os dias além do
   /// fim do período não são gravados, mas contam para a regra dos seis dias.
-  static Future<List<String>> generateMonth(Database db, DateTime start, Set<int> openDays, {Set<int> priorityDays = const {}, int minStaffPerDay = 1, Map<String, int> minStaffByStore = const {}, Set<int> halfDays = const {}}) async {
+  static Future<List<String>> generateMonth(Database db, DateTime start, Set<int> openDays, {Set<int> priorityDays = const {}, int minStaffPerDay = 1, Map<String, int> minStaffByStore = const {}, Set<int> halfDays = const {}, ExtraMinutesPrefs extraPrefs = const ExtraMinutesPrefs()}) async {
     final first = mondayOf(start);
     final end = periodEnd(first);
     final weeks = (end.difference(first).inDays ~/ 7) + 1;
@@ -270,21 +370,21 @@ class ScheduleEngine {
       for (var w = 0; w < weeks; w++) {
         warnings.addAll(await _generateWeek(tx, first.add(Duration(days: 7 * w)), openDays,
           priorityDays: priorityDays, minStaffPerDay: minStaffPerDay,
-          minStaffByStore: minStaffByStore, halfDays: halfDays, lastDate: end));
+          minStaffByStore: minStaffByStore, halfDays: halfDays, extraPrefs: extraPrefs, lastDate: end));
       }
     });
     return warnings.toList();
   }
 
-  static Future<List<String>> generate(Database db, DateTime monday, Set<int> openDays, {Set<int> priorityDays = const {}, int minStaffPerDay = 1, Map<String, int> minStaffByStore = const {}, Set<int> halfDays = const {}}) async {
+  static Future<List<String>> generate(Database db, DateTime monday, Set<int> openDays, {Set<int> priorityDays = const {}, int minStaffPerDay = 1, Map<String, int> minStaffByStore = const {}, Set<int> halfDays = const {}, ExtraMinutesPrefs extraPrefs = const ExtraMinutesPrefs()}) async {
     List<String> result = [];
     await db.transaction((tx) async {
-      result = await _generateWeek(tx, monday, openDays, priorityDays: priorityDays, minStaffPerDay: minStaffPerDay, minStaffByStore: minStaffByStore, halfDays: halfDays);
+      result = await _generateWeek(tx, monday, openDays, priorityDays: priorityDays, minStaffPerDay: minStaffPerDay, minStaffByStore: minStaffByStore, halfDays: halfDays, extraPrefs: extraPrefs);
     });
     return result;
   }
 
-  static Future<List<String>> _generateWeek(DatabaseExecutor db, DateTime monday, Set<int> openDays, {Set<int> priorityDays = const {}, int minStaffPerDay = 1, Map<String, int> minStaffByStore = const {}, Set<int> halfDays = const {}, DateTime? lastDate}) async {
+  static Future<List<String>> _generateWeek(DatabaseExecutor db, DateTime monday, Set<int> openDays, {Set<int> priorityDays = const {}, int minStaffPerDay = 1, Map<String, int> minStaffByStore = const {}, Set<int> halfDays = const {}, ExtraMinutesPrefs extraPrefs = const ExtraMinutesPrefs(), DateTime? lastDate}) async {
     if (openDays.length < 5) throw StateError('A loja precisa funcionar em pelo menos cinco dias.');
     final people = await db.query('employees', where: 'active=1', orderBy: 'store,name');
     if (people.isEmpty) throw StateError('Cadastre funcionários antes de gerar a escala.');
@@ -421,7 +521,7 @@ class ScheduleEngine {
           }
 
           final half = halfDaysWorked(dates, halfSet);
-          final shift = effectiveShift(e, halfWorked: half);
+          final shift = effectiveShift(e, halfWorked: half, prefs: extraPrefs);
           final target = shift['target_hours'] as int;
           final daily = shift['daily_minutes'] as int;
           if ((shift['adjustment_minutes'] as int) != 0) {
@@ -572,6 +672,7 @@ class ShiftPlan {
     this.note,
     this.halfPeriod,
     this.halfMinutes,
+    this.halfNote,
     this.adjustmentMinutes = 0,
   });
 
@@ -596,6 +697,9 @@ class ShiftPlan {
   /// Horário do dia de meio período (nulo quando [halfWorked] é 0) e sua duração.
   final String? halfPeriod;
   final int? halfMinutes;
+
+  /// Aviso do ajuste do meio período (entrada antecipada / saída estendida) ou nulo.
+  final String? halfNote;
 
   /// Ajuste diário aplicado para fechar a meta (positivo = acréscimo).
   final int adjustmentMinutes;

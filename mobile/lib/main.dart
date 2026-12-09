@@ -50,6 +50,8 @@ class _HomePageState extends State<HomePage> {
   Map<String, int> minStaffByStore = {};
   /// Dias (5 = sábado, 6 = domingo) em que a loja funciona em meio período.
   Set<int> halfDays = {};
+  /// Onde entram os minutos extras: semana (intervalo/fim/início) e meio período (fim/início).
+  ExtraMinutesPrefs extraPrefs = const ExtraMinutesPrefs();
   List<Map<String, Object?>> swapLogs = [];
   String? dataPath;
 
@@ -76,6 +78,13 @@ class _HomePageState extends State<HomePage> {
             if (states[i] != null) iso(days[i]): states[i]!
         },
         ScheduleEngine.effectiveHalfDays(halfDays, openDays),
+        prefs: extraPrefs,
+      );
+
+  /// Lê as escolhas de minutos extras gravadas em `settings`.
+  ExtraMinutesPrefs extraPrefsFrom(Map<String, Object?> row) => ExtraMinutesPrefs(
+        week: ExtraPlacement.parse(row['extra_week'], ExtraPlacement.interval),
+        weekend: ExtraPlacement.parse(row['extra_weekend'], ExtraPlacement.end),
       );
 
   String dateLabel(DateTime d) =>
@@ -116,6 +125,7 @@ class _HomePageState extends State<HomePage> {
       halfDays = (jsonDecode(settings.first['half_days'] as String? ?? '[]') as List)
           .cast<int>()
           .toSet();
+      extraPrefs = extraPrefsFrom(settings.first);
       openDays = (jsonDecode(settings.first['open_days'] as String) as List)
           .cast<int>()
           .toSet();
@@ -162,6 +172,7 @@ class _HomePageState extends State<HomePage> {
         halfDays = (jsonDecode(settings.first['half_days'] as String? ?? '[]') as List)
             .cast<int>()
             .toSet();
+        extraPrefs = extraPrefsFrom(settings.first);
       });
     }
     await loadSwapLogs();
@@ -174,7 +185,8 @@ class _HomePageState extends State<HomePage> {
           priorityDays: priorityDays,
           minStaffPerDay: minStaffPerDay,
           minStaffByStore: minStaffByStore,
-          halfDays: halfDays);
+          halfDays: halfDays,
+          extraPrefs: extraPrefs);
       await refresh();
       message(warnings.isEmpty ? 'Escala 5×2 do mês gerada (${shortDate(period.first)} a ${shortDate(period.last)}).' : warnings.join(' | '));
     } catch (e) {
@@ -198,6 +210,8 @@ class _HomePageState extends State<HomePage> {
           'target_hours': targetHours.toDouble(),
           'min_staff_per_day': minStaffPerDay,
           'half_days': jsonEncode((halfDays.where((d) => d == 5 || d == 6).toList())..sort()),
+          'extra_week': extraPrefs.week.name,
+          'extra_weekend': extraPrefs.weekendPlacement.name,
         },
         where: 'id=1');
     // Mínimo por equipe: grava um valor para cada equipe existente.
@@ -913,6 +927,7 @@ class _HomePageState extends State<HomePage> {
         employees: employees,
         assignments: assignments,
         halfDays: ScheduleEngine.effectiveHalfDays(halfDays, openDays),
+        extraPrefs: extraPrefs,
       );
       final bytes = await buildTeamScheduleReport(data);
       await Printing.layoutPdf(
@@ -2012,6 +2027,46 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
+  /// Escolha de onde incrementar os minutos extras (semana ou meio período).
+  /// [allowInterval] é falso no meio período, que é direto e não tem intervalo.
+  Widget _extraChoice({
+    required String title,
+    required ExtraPlacement value,
+    required bool allowInterval,
+    required String Function(ExtraPlacement) describe,
+    required ValueChanged<ExtraPlacement> onChanged,
+  }) =>
+      Padding(
+        padding: const EdgeInsets.only(bottom: 14),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(title,
+              style: const TextStyle(
+                  fontWeight: FontWeight.w800, color: AppColors.ink)),
+          const SizedBox(height: 8),
+          SizedBox(
+            width: double.infinity,
+            child: SegmentedButton<ExtraPlacement>(
+              showSelectedIcon: false,
+              segments: [
+                if (allowInterval)
+                  const ButtonSegment(
+                      value: ExtraPlacement.interval, label: Text('Intervalo')),
+                const ButtonSegment(
+                    value: ExtraPlacement.start, label: Text('Entrada')),
+                const ButtonSegment(
+                    value: ExtraPlacement.end, label: Text('Saída')),
+              ],
+              selected: {value},
+              onSelectionChanged: (v) => setState(() => onChanged(v.first)),
+            ),
+          ),
+          const SizedBox(height: 8),
+          Text(describe(value),
+              style: const TextStyle(
+                  fontSize: 12, color: AppColors.muted, height: 1.45)),
+        ]),
+      );
+
   Widget _dayChips(Set<int> selected, {Color? selectedColor, Color? checkColor}) =>
       Wrap(
         spacing: 8,
@@ -2182,6 +2237,52 @@ class _HomePageState extends State<HomePage> {
                   onPressed: saveDays,
                   icon: const Icon(Icons.save_rounded, size: 19),
                   label: const Text('Salvar fim de semana'),
+                ),
+              ),
+            ],
+          ),
+          _settingCard(
+            icon: Icons.more_time_rounded,
+            tone: Tone.brand,
+            title: 'Minutos extras da jornada',
+            subtitle:
+                'Escolha onde incrementar os minutos que faltam para fechar a meta de horas.',
+            children: [
+              _extraChoice(
+                title: 'Dias inteiros (semana e fim de semana normal)',
+                value: extraPrefs.week,
+                allowInterval: true,
+                describe: (p) => switch (p) {
+                  ExtraPlacement.interval =>
+                    'Reduz o intervalo (só o que passa de 1 h). Se ainda faltar, estende a saída.',
+                  ExtraPlacement.end =>
+                    'Mantém o intervalo e a entrada; o expediente termina mais tarde.',
+                  ExtraPlacement.start =>
+                    'Mantém o intervalo e a saída; o expediente começa mais cedo.',
+                },
+                onChanged: (p) => extraPrefs = extraPrefs.copyWith(week: p),
+              ),
+              _extraChoice(
+                title: 'Sábado e domingo em meio período',
+                value: extraPrefs.weekendPlacement,
+                allowInterval: false,
+                describe: (p) => p == ExtraPlacement.start
+                    ? 'O meio período é direto, sem intervalo: a diferença entra antes, e o expediente começa mais cedo.'
+                    : 'O meio período é direto, sem intervalo: a diferença entra depois, e o expediente termina mais tarde.',
+                onChanged: (p) => extraPrefs = extraPrefs.copyWith(weekend: p),
+              ),
+              const Text(
+                'A escolha vale para toda a equipe e muda só o horário exibido (no app e no PDF); os dias de trabalho e de folga não mudam.',
+                style: TextStyle(
+                    fontSize: 12, color: AppColors.muted, height: 1.45),
+              ),
+              const SizedBox(height: 14),
+              SizedBox(
+                width: double.infinity,
+                child: OutlinedButton.icon(
+                  onPressed: saveDays,
+                  icon: const Icon(Icons.save_rounded, size: 19),
+                  label: const Text('Salvar minutos extras'),
                 ),
               ),
             ],

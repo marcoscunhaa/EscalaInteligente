@@ -216,6 +216,144 @@ void main() {
     });
   });
 
+  group('Onde incrementar os minutos extras', () {
+    Map<String, Object?> emp(String s1, String e1, String? s2, String? e2, [int target = 42]) => {
+          'shift1_start': s1,
+          'shift1_end': e1,
+          'shift2_start': s2,
+          'shift2_end': e2,
+          'target_hours': target,
+        };
+    const atStart = ExtraMinutesPrefs(week: ExtraPlacement.start, weekend: ExtraPlacement.start);
+    const atEnd = ExtraMinutesPrefs(week: ExtraPlacement.end, weekend: ExtraPlacement.end);
+
+    test('padrão (intervalo na semana, fim no meio período) não muda o comportamento anterior', () {
+      const prefs = ExtraMinutesPrefs();
+      expect(prefs.week, ExtraPlacement.interval);
+      expect(prefs.weekendPlacement, ExtraPlacement.end);
+      final employee = emp('08:00', '12:00', '15:00', '19:00');
+      expect(ScheduleEngine.effectiveShift(employee, halfWorked: 1, prefs: prefs),
+          ScheduleEngine.effectiveShift(employee, halfWorked: 1));
+    });
+
+    test('fim do expediente: mantém o intervalo e estende a saída', () {
+      final shift = ScheduleEngine.effectiveShift(emp('08:00', '12:00', '15:00', '19:00'), halfWorked: 1, prefs: atEnd);
+      expect(shift['start1'], '08:00');
+      expect(shift['end1'], '12:00');
+      expect(shift['start2'], '15:00');
+      expect(shift['end2'], '20:20');
+      expect(shift['lunch_reduction'], 0);
+      expect(shift['end_extension'], 80);
+      expect(shift['start_extension'], 0);
+      expect(ScheduleEngine.adjustmentNote(shift), 'Saída estendida em 80 min para completar a meta.');
+    });
+
+    test('início do expediente: a jornada começa mais cedo e o resto fica igual', () {
+      final shift = ScheduleEngine.effectiveShift(emp('08:00', '12:00', '15:00', '19:00'), halfWorked: 1, prefs: atStart);
+      expect(shift['start1'], '06:40');
+      expect(shift['end1'], '12:00');
+      expect(shift['start2'], '15:00');
+      expect(shift['end2'], '19:00');
+      expect(shift['lunch_reduction'], 0);
+      expect(shift['end_extension'], 0);
+      expect(shift['start_extension'], 80);
+      expect(ScheduleEngine.adjustmentNote(shift), 'Entrada antecipada em 80 min para completar a meta.');
+    });
+
+    test('a duração do dia inteiro é a mesma em qualquer escolha', () {
+      final employee = emp('08:00', '12:00', '15:00', '19:00');
+      for (final placement in ExtraPlacement.values) {
+        final shift = ScheduleEngine.effectiveShift(employee, prefs: ExtraMinutesPrefs(week: placement));
+        expect(shift['daily_minutes'], 504, reason: placement.name);
+        expect(shift['adjustment_minutes'], 24, reason: placement.name);
+      }
+    });
+
+    test('turno contínuo: fim estende a saída e início antecipa a entrada', () {
+      final employee = emp('08:00', '16:00', null, null);
+      final end = ScheduleEngine.effectiveShift(employee, prefs: atEnd);
+      expect(end['start1'], '08:00');
+      expect(end['end1'], '16:24');
+      final start = ScheduleEngine.effectiveShift(employee, prefs: atStart);
+      expect(start['start1'], '07:36');
+      expect(start['end1'], '16:00');
+    });
+
+    test('quando a jornada precisa ser reduzida, a escolha não interfere', () {
+      final shift = ScheduleEngine.effectiveShift(emp('08:00', '12:00', '15:00', '19:00', 35), prefs: atStart);
+      expect(shift['start1'], '08:00');
+      expect(shift['end2'], '18:00');
+      expect(shift['start_extension'], 0);
+    });
+
+    test('a entrada antecipada pode passar da meia-noite sem quebrar o relógio', () {
+      final shift = ScheduleEngine.effectiveShift(emp('00:30', '04:30', '07:30', '11:30', 42), halfWorked: 1, prefs: atStart);
+      expect(shift['start1'], '23:10');
+    });
+
+    test('meio período depois do expediente: começa na entrada cadastrada', () {
+      final half = ScheduleEngine.halfDayShift(emp('08:00', '12:00', '15:00', '19:00'), 1, prefs: atEnd);
+      expect(half['start'], '08:00');
+      expect(half['end'], '12:40');
+      expect(half['minutes'], 280);
+      expect(half['extra_minutes'], 40);
+      expect(ScheduleEngine.halfAdjustmentNote(half), 'Meio período: saída estendida em 40 min.');
+    });
+
+    test('meio período antes do expediente: entra mais cedo e sai no fim do bloco-base', () {
+      final half = ScheduleEngine.halfDayShift(emp('08:00', '12:00', '15:00', '19:00'), 1, prefs: atStart);
+      expect(half['start'], '07:20');
+      expect(half['end'], '12:00');
+      expect(half['minutes'], 280);
+      expect(ScheduleEngine.halfAdjustmentNote(half), 'Meio período: entrada antecipada em 40 min.');
+    });
+
+    test('meio período sem minutos extras não tem aviso e ignora a escolha', () {
+      // 40h com um meio período: meio período de 267 min. Com jornada cadastrada de
+      // 10h, o bloco-base (300 min) já passa disso, então não sobra minuto extra.
+      final employee = emp('08:00', '13:00', '14:00', '19:00', 40);
+      final half = ScheduleEngine.halfDayShift(employee, 1, prefs: atStart);
+      expect(half['extra_minutes'], 0);
+      expect(half['start'], '08:00');
+      expect(half['end'], '12:27');
+      expect(ScheduleEngine.halfAdjustmentNote(half), isNull);
+    });
+
+    test('meio período não tem intervalo: "intervalo" no fim de semana vale como fim', () {
+      const prefs = ExtraMinutesPrefs(weekend: ExtraPlacement.interval);
+      expect(prefs.weekendPlacement, ExtraPlacement.end);
+      final half = ScheduleEngine.halfDayShift(emp('08:00', '12:00', '15:00', '19:00'), 1, prefs: prefs);
+      expect(half['end'], '12:40');
+    });
+
+    test('ExtraPlacement.parse aceita só nomes válidos', () {
+      expect(ExtraPlacement.parse('start', ExtraPlacement.interval), ExtraPlacement.start);
+      expect(ExtraPlacement.parse('end', ExtraPlacement.interval), ExtraPlacement.end);
+      expect(ExtraPlacement.parse('lixo', ExtraPlacement.interval), ExtraPlacement.interval);
+      expect(ExtraPlacement.parse(null, ExtraPlacement.end), ExtraPlacement.end);
+    });
+
+    test('shiftPlans usa a escolha em dia inteiro e em meio período', () {
+      final employee = emp('08:00', '12:00', '15:00', '19:00');
+      // Semana de 14/12/2026: trabalha seg a qui e domingo (meio período); folga sex e sáb.
+      final byDate = {
+        '2026-12-14': 1, '2026-12-15': 1, '2026-12-16': 1, '2026-12-17': 1,
+        '2026-12-18': 0, '2026-12-19': 0, '2026-12-20': 1,
+      };
+      final plans = ScheduleEngine.shiftPlans(employee, byDate, {6}, prefs: atStart);
+      expect(plans, hasLength(1));
+      expect(plans.single.halfWorked, 1);
+      expect(plans.single.periods, ['06:40 - 12:00', '15:00 - 19:00']);
+      expect(plans.single.halfPeriod, '07:20 - 12:00');
+      expect(plans.single.halfNote, 'Meio período: entrada antecipada em 40 min.');
+      expect(plans.single.note, 'Entrada antecipada em 80 min para completar a meta.');
+
+      final after = ScheduleEngine.shiftPlans(employee, byDate, {6}, prefs: atEnd).single;
+      expect(after.periods, ['08:00 - 12:00', '15:00 - 20:20']);
+      expect(after.halfPeriod, '08:00 - 12:40');
+    });
+  });
+
   group('ScheduleEngine.shiftPlans', () {
     final employee = {
       'shift1_start': '08:00',
