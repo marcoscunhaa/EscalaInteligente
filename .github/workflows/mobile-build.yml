@@ -10,6 +10,8 @@ on:
       - feature/logo-icone-app
       - feature/preparar-play-store
       - fix/minimum-staffing-backtracking
+      - feat/remake-visual-escala-mobile
+      - feature/extra-minutos-posicao
     paths:
       - "mobile/**"
       - ".github/workflows/mobile-build.yml"

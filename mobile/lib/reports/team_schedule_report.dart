@@ -136,6 +136,7 @@ class TeamScheduleData {
     required List<Map<String, Object?>> employees,
     required List<Map<String, Object?>> assignments,
     Set<int> halfDays = const {},
+    ExtraMinutesPrefs extraPrefs = const ExtraMinutesPrefs(),
     DateTime? generatedAt,
   }) {
     final isoDays = days.map(ScheduleEngine.iso).toList();
@@ -151,7 +152,7 @@ class TeamScheduleData {
     final members = <TeamMember>[];
     for (final e in employees) {
       if (e['store'] != team) continue;
-      final shift = ScheduleEngine.effectiveShift(e);
+      final shift = ScheduleEngine.effectiveShift(e, prefs: extraPrefs);
       final dates = byEmployee[e['id']];
       final periods = <String>[
         '${shift['start1']} - ${shift['end1']}',
@@ -170,7 +171,8 @@ class TeamScheduleData {
               for (final d in isoDays)
                 if (dates?[d] != null) d: dates![d]!
             },
-            halfDays),
+            halfDays,
+            prefs: extraPrefs),
         totalMinutes: halfDays.isEmpty
             ? null
             : ScheduleEngine.monthMinutes(
@@ -556,6 +558,17 @@ pw.Widget _plansSection(TeamMember m) {
             pw.SizedBox(height: 2),
             pw.Text(
               p.note!,
+              style: pw.TextStyle(
+                fontSize: 7.5,
+                fontWeight: pw.FontWeight.bold,
+                color: _C.teal600,
+              ),
+            ),
+          ],
+          if (p.halfNote != null) ...[
+            pw.SizedBox(height: 2),
+            pw.Text(
+              p.halfNote!,
               style: pw.TextStyle(
                 fontSize: 7.5,
                 fontWeight: pw.FontWeight.bold,
