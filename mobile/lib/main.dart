@@ -7,6 +7,7 @@ import 'data/local_database.dart';
 import 'domain/schedule_engine.dart';
 import 'reports/team_schedule_report.dart';
 import 'theme/app_theme.dart';
+import 'widgets/schedule_widgets.dart';
 import 'widgets/ui_kit.dart';
 
 void main() async {
@@ -1343,55 +1344,30 @@ class _HomePageState extends State<HomePage> {
     message('Plano de ${shortDate(period.first)} a ${shortDate(period.last)}. Toque em Gerar escala do mês.');
   }
 
+  /// Horas do período para um funcionário (mesma conta usada no calendário e nos cartões).
+  double monthHours(Map<String, Object?> e, List<DateTime> days, List<int?> states) =>
+      ScheduleEngine.monthMinutes(
+        (e['target_hours'] as num?)?.toInt() ?? 42,
+        {
+          for (var i = 0; i < days.length; i++)
+            if (states[i] != null) iso(days[i]): states[i]!
+        },
+        ScheduleEngine.effectiveHalfDays(halfDays, openDays),
+      ) /
+      60;
+
   /// Calendário completo do mês de um funcionário.
   Future<void> showEmployeeMonth(Map<String, Object?> e) async {
     final days = period;
     final states = monthStates(e['id'] as int, days);
-    final byIso = {for (var i = 0; i < days.length; i++) iso(days[i]): states[i]};
+    final hasPlan = states.any((v) => v != null);
     final work = states.where((v) => v == 1).length;
     final off = states.where((v) => v == 0).length;
     final plans = shiftPlansFor(e, days, states);
-    final hours = ScheduleEngine.monthMinutes(
-            (e['target_hours'] as num?)?.toInt() ?? 42,
-            {
-              for (var i = 0; i < days.length; i++)
-                if (states[i] != null) iso(days[i]): states[i]!
-            },
-            ScheduleEngine.effectiveHalfDays(halfDays, openDays)) /
-        60;
+    final hours = monthHours(e, days, states);
     final todayIso = iso(DateTime.now());
-    final gridStart = ScheduleEngine.mondayOf(days.first);
-    final gridDays = days.last.difference(gridStart).inDays + 1;
-    final rows = (gridDays / 7).ceil();
-
-    Widget cell(DateTime d) {
-      final inPeriod = byIso.containsKey(iso(d));
-      if (!inPeriod) return const SizedBox(height: 54);
-      final st = byIso[iso(d)];
-      final isWork = st == 1, isOff = st == 0;
-      final bg = isWork ? AppColors.blue50 : isOff ? AppColors.teal50 : const Color(0xFFF5F7FB);
-      final bd = isWork ? AppColors.blue100 : isOff ? AppColors.teal100 : AppColors.line;
-      final fg = isWork ? AppColors.blue600 : isOff ? AppColors.teal600 : AppColors.faint;
-      final today = iso(d) == todayIso;
-      return Container(
-        height: 54,
-        margin: const EdgeInsets.all(2),
-        decoration: BoxDecoration(
-          color: bg,
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: today ? AppColors.gold500 : bd, width: today ? 1.8 : 1),
-        ),
-        child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
-          Text('${d.day}',
-              style: TextStyle(fontSize: 14, fontWeight: FontWeight.w800, color: fg)),
-          const SizedBox(height: 2),
-          Icon(isWork ? Icons.check_rounded : isOff ? Icons.coffee_rounded : Icons.remove_rounded,
-              size: 14, color: fg),
-        ]),
-      );
-    }
-
-    String monthTitle(DateTime d) => '${monthNames[d.month - 1]}/${d.year}';
+    final halfSet = ScheduleEngine.effectiveHalfDays(halfDays, openDays);
+    final todayInPeriod = days.any((d) => iso(d) == todayIso);
 
     await showModalBottomSheet<void>(
       context: context,
@@ -1415,7 +1391,7 @@ class _HomePageState extends State<HomePage> {
                     color: AppColors.line, borderRadius: BorderRadius.circular(4)),
               ),
             ),
-            const SizedBox(height: 18),
+            const SizedBox(height: 16),
             Row(children: [
               ProfileAvatar(name: e['name'] as String, role: e['role'] as String, size: 56),
               const SizedBox(width: 14),
@@ -1430,96 +1406,107 @@ class _HomePageState extends State<HomePage> {
                   const SizedBox(height: 3),
                   Text('${e['role']} · ${e['store']}',
                       style: const TextStyle(color: AppColors.muted, fontSize: 12.5)),
+                  const SizedBox(height: 3),
+                  Text('${shortDate(days.first)} – ${shortDate(days.last)} · ${days.length} dias',
+                      style: const TextStyle(
+                          color: AppColors.blue600,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700)),
                 ]),
+              ),
+              IconButton(
+                tooltip: 'Fechar',
+                style: IconButton.styleFrom(
+                  backgroundColor: AppColors.field,
+                  foregroundColor: AppColors.muted,
+                ),
+                onPressed: () => Navigator.of(ctx).pop(),
+                icon: const Icon(Icons.close_rounded),
               ),
             ]),
             const SizedBox(height: 16),
-            Wrap(spacing: 7, runSpacing: 7, children: [
-              StatusPill('${shortDate(days.first)} – ${shortDate(days.last)}', icon: Icons.date_range_rounded),
-              StatusPill('$work dias', tone: Tone.success, icon: Icons.check_circle_outline_rounded),
-              StatusPill('$off folgas', icon: Icons.coffee_rounded),
-              StatusPill('${hours.toStringAsFixed(0)} h', icon: Icons.schedule_rounded),
+            Row(children: [
+              Expanded(child: StatTile(value: '$work', label: 'dias de trabalho')),
+              const SizedBox(width: 8),
+              Expanded(
+                child: StatTile(
+                    value: '$off',
+                    label: off == 1 ? 'folga' : 'folgas',
+                    tone: Tone.success),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: StatTile(
+                  value: '${hours.toStringAsFixed(0)} h',
+                  label: 'no período',
+                  tone: Tone.neutral,
+                  valueColor: AppColors.ink,
+                ),
+              ),
             ]),
-            if (plans.isNotEmpty) ...[
+            if (!hasPlan) ...[
               const SizedBox(height: 14),
-              Container(
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: AppColors.field,
-                  borderRadius: BorderRadius.circular(15),
-                  border: Border.all(color: AppColors.line),
-                ),
-                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  const Text('HORÁRIOS', style: TextStyle(fontSize: 9.5, letterSpacing: 1.1, fontWeight: FontWeight.w800, color: AppColors.muted)),
-                  const SizedBox(height: 8),
-                  for (var i = 0; i < plans.length; i++) ...[
-                    if (i > 0) const Divider(height: 14, color: AppColors.line),
-                    Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                      SizedBox(
-                        width: 86,
-                        child: Text(
-                          plans[i].hasHalfDay ? 'Meio período' : 'Normal',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800, color: AppColors.blue600),
-                        ),
-                      ),
-                      Expanded(
-                        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                          Text(plans[i].periods.map((p) => p.replaceFirst(' - ', '–')).join('  ·  '), style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: AppColors.ink)),
-                          if (plans[i].hasHalfDay)
-                            Text('Meio período: ${plans[i].halfPeriod!.replaceFirst(' - ', '–')}', style: const TextStyle(fontSize: 10.5, color: AppColors.muted)),
-                          if (plans[i].adjustmentMinutes != 0)
-                            Text('${plans[i].adjustmentMinutes > 0 ? '+' : '−'}${durLabel(plans[i].adjustmentMinutes.abs())}/dia', style: const TextStyle(fontSize: 10.5, color: AppColors.teal600, fontWeight: FontWeight.w700)),
-                        ]),
-                      ),
-                    ]),
-                  ],
-                ]),
+              const InfoBanner(
+                text: 'Ainda não há escala gerada para este mês. Use "Gerar escala do mês".',
               ),
             ],
             const SizedBox(height: 16),
-            if (!states.any((v) => v != null))
-              const Padding(
-                padding: EdgeInsets.only(bottom: 14),
-                child: Text('Ainda não há escala gerada para este mês. Use "Gerar escala do mês".',
-                    style: TextStyle(color: AppColors.muted, height: 1.4)),
+            Container(
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: AppColors.field,
+                borderRadius: BorderRadius.circular(20),
+                border: Border.all(color: AppColors.line),
               ),
-            Row(
-              children: List.generate(
-                7,
-                (i) => Expanded(
-                  child: Center(
-                    child: Text(dayNames[i],
-                        style: const TextStyle(
-                            fontSize: 10.5,
-                            fontWeight: FontWeight.w800,
-                            letterSpacing: 0.6,
-                            color: AppColors.muted)),
-                  ),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                const Row(children: [
+                  Icon(Icons.schedule_rounded, size: 16, color: AppColors.blue600),
+                  SizedBox(width: 7),
+                  Text('HORÁRIO DE TRABALHO',
+                      style: TextStyle(
+                          fontSize: 10,
+                          letterSpacing: 1.2,
+                          fontWeight: FontWeight.w800,
+                          color: AppColors.muted)),
+                ]),
+                const SizedBox(height: 12),
+                ShiftSummary(plans: plans),
+              ]),
+            ),
+            const SizedBox(height: 16),
+            Container(
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(20),
+                border: Border.all(color: AppColors.line),
+              ),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                const Row(children: [
+                  Icon(Icons.calendar_month_rounded, size: 16, color: AppColors.blue600),
+                  SizedBox(width: 7),
+                  Text('CALENDÁRIO',
+                      style: TextStyle(
+                          fontSize: 10,
+                          letterSpacing: 1.2,
+                          fontWeight: FontWeight.w800,
+                          color: AppColors.muted)),
+                ]),
+                const SizedBox(height: 12),
+                MonthCalendar(
+                  days: days,
+                  states: states,
+                  halfWeekdays: halfSet,
+                  todayIso: todayIso,
                 ),
-              ),
+                const SizedBox(height: 14),
+                ScheduleLegend(
+                  showHalf: halfSet.isNotEmpty,
+                  showNone: !hasPlan || states.contains(null),
+                  showToday: todayInPeriod,
+                ),
+              ]),
             ),
-            const SizedBox(height: 6),
-            for (var r = 0; r < rows; r++) ...[
-              Row(
-                children: List.generate(7, (c) {
-                  final d = gridStart.add(Duration(days: r * 7 + c));
-                  return Expanded(child: cell(d));
-                }),
-              ),
-            ],
-            const SizedBox(height: 14),
-            Text(
-              '${monthTitle(days.first)} a ${monthTitle(days.last)}',
-              style: const TextStyle(fontSize: 11.5, color: AppColors.muted),
-            ),
-            const SizedBox(height: 10),
-            const Wrap(spacing: 16, runSpacing: 6, children: [
-              LegendDot(AppColors.blue600, 'Trabalho'),
-              LegendDot(AppColors.teal600, 'Folga'),
-              LegendDot(AppColors.faint, 'Sem escala'),
-            ]),
           ],
         ),
       ),
@@ -1529,8 +1516,44 @@ class _HomePageState extends State<HomePage> {
   Widget schedulePage() {
     final days = period;
     final todayIso = iso(DateTime.now());
+    final halfSet = ScheduleEngine.effectiveHalfDays(halfDays, openDays);
+    final total = employees.length;
     final scheduled =
         employees.where((e) => monthStates(e['id'] as int, days).any((v) => v != null)).length;
+    final allDone = total > 0 && scheduled == total;
+    final missing = total - scheduled;
+
+    final statusText = total == 0
+        ? 'Cadastre a equipe na aba Equipe para começar.'
+        : scheduled == 0
+            ? 'Nenhuma escala gerada ainda. Toque no botão abaixo para criar.'
+            : allDone
+                ? 'Escala pronta para toda a equipe. Confira os cartões abaixo.'
+                : '$missing ${missing == 1 ? 'pessoa está' : 'pessoas estão'} sem escala. Gere novamente para incluir.';
+
+    // Equipes: com mais de uma, os cartões ficam agrupados sob o nome da equipe.
+    String storeOf(Map<String, Object?> e) => ((e['store'] as String?) ?? '').trim();
+    final grouped = employees.map(storeOf).toSet().length > 1;
+    final cards = <Widget>[];
+    String? lastStore;
+    for (final e in employees) {
+      final store = storeOf(e);
+      if (grouped && store != lastStore) {
+        cards.add(TeamHeader(
+          name: store.isEmpty ? 'Sem equipe' : store,
+          people: employees.where((x) => storeOf(x) == store).length,
+        ));
+        lastStore = store;
+      }
+      cards.add(scheduleCard(
+        e,
+        days,
+        monthStates(e['id'] as int, days),
+        todayIso,
+        halfSet: halfSet,
+        showStore: !grouped,
+      ));
+    }
 
     return ListView(
       padding: const EdgeInsets.fromLTRB(20, 4, 20, 28),
@@ -1547,7 +1570,7 @@ class _HomePageState extends State<HomePage> {
                   color: Colors.white.withValues(alpha: 0.7), size: 18),
               const SizedBox(width: 8),
               Text(
-                'PLANO MENSAL',
+                'PLANO DO MÊS',
                 style: TextStyle(
                   color: Colors.white.withValues(alpha: 0.7),
                   fontSize: 10.5,
@@ -1575,39 +1598,55 @@ class _HomePageState extends State<HomePage> {
                 ),
               ),
             ]),
-            const SizedBox(height: 18),
-            Center(
-              child: Column(children: [
-                Text(
-                  '${shortDate(days.first)} — ${shortDate(days.last)}',
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 22,
-                    fontWeight: FontWeight.w800,
-                    letterSpacing: -0.4,
-                  ),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  '${days.length} DIAS · ${days.first.year == days.last.year ? days.last.year : '${days.first.year}/${days.last.year}'}',
+            const SizedBox(height: 16),
+            Text(
+              '${shortDate(days.first)} – ${shortDate(days.last)}',
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 28,
+                fontWeight: FontWeight.w800,
+                letterSpacing: -0.8,
+              ),
+            ),
+            const SizedBox(height: 8),
+            Row(children: [
+              Expanded(
+                child: Text(
+                  '${days.length} dias · ${days.first.year == days.last.year ? days.last.year : '${days.first.year}/${days.last.year}'}',
                   style: TextStyle(
-                    color: Colors.white.withValues(alpha: 0.6),
-                    fontSize: 10,
-                    letterSpacing: 1.4,
+                    color: Colors.white.withValues(alpha: 0.62),
+                    fontSize: 12,
                     fontWeight: FontWeight.w700,
                   ),
                 ),
-                const SizedBox(height: 6),
-                TextButton.icon(
-                  style: TextButton.styleFrom(foregroundColor: Colors.white70),
-                  onPressed: pickPlanStart,
-                  icon: const Icon(Icons.edit_calendar_rounded, size: 17),
-                  label: const Text('Alterar data de início'),
+              ),
+              Material(
+                color: Colors.white.withValues(alpha: 0.12),
+                shape: StadiumBorder(
+                  side: BorderSide(color: Colors.white.withValues(alpha: 0.2)),
                 ),
-              ]),
-            ),
-            const SizedBox(height: 16),
+                child: InkWell(
+                  customBorder: const StadiumBorder(),
+                  onTap: pickPlanStart,
+                  child: const Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                    child: Row(mainAxisSize: MainAxisSize.min, children: [
+                      Icon(Icons.edit_calendar_rounded, size: 16, color: Colors.white),
+                      SizedBox(width: 6),
+                      Text(
+                        'Alterar início',
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ]),
+                  ),
+                ),
+              ),
+            ]),
+            const SizedBox(height: 18),
             Container(
               padding: const EdgeInsets.symmetric(vertical: 14),
               decoration: BoxDecoration(
@@ -1616,13 +1655,37 @@ class _HomePageState extends State<HomePage> {
                 border: Border.all(color: Colors.white.withValues(alpha: 0.10)),
               ),
               child: Row(children: [
-                _heroStat('PESSOAS', '${employees.length}'),
+                _heroStat('PESSOAS', '$total'),
                 _heroDivider(),
-                _heroStat('ESCALADOS', '$scheduled/${employees.length}'),
+                _heroStat('COM ESCALA', '$scheduled/$total'),
                 _heroDivider(),
-                _heroStat('META', '${targetHours}h'),
+                _heroStat('META SEMANAL', '${targetHours}h'),
               ]),
             ),
+            const SizedBox(height: 12),
+            Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Padding(
+                padding: const EdgeInsets.only(top: 1),
+                child: Icon(
+                  allDone ? Icons.check_circle_rounded : Icons.info_outline_rounded,
+                  size: 16,
+                  color: allDone
+                      ? const Color(0xFF7FE3D2)
+                      : Colors.white.withValues(alpha: 0.7),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  statusText,
+                  style: TextStyle(
+                    color: Colors.white.withValues(alpha: 0.8),
+                    fontSize: 12.5,
+                    height: 1.4,
+                  ),
+                ),
+              ),
+            ]),
             const SizedBox(height: 14),
             SizedBox(
               width: double.infinity,
@@ -1632,39 +1695,55 @@ class _HomePageState extends State<HomePage> {
                   foregroundColor: AppColors.navy800,
                 ),
                 onPressed: generate,
-                icon: const Icon(Icons.auto_awesome_rounded, size: 20),
-                label: const Text('Gerar escala do mês'),
+                icon: Icon(
+                    allDone ? Icons.refresh_rounded : Icons.auto_awesome_rounded,
+                    size: 20),
+                label: Text(allDone ? 'Gerar novamente' : 'Gerar escala do mês'),
               ),
             ),
           ]),
         ),
-        const SizedBox(height: 14),
+        const SizedBox(height: 18),
+        const Padding(
+          padding: EdgeInsets.only(left: 2, bottom: 10),
+          child: Text(
+            'AÇÕES RÁPIDAS',
+            style: TextStyle(
+              fontSize: 10.5,
+              letterSpacing: 1.4,
+              fontWeight: FontWeight.w800,
+              color: AppColors.muted,
+            ),
+          ),
+        ),
         Row(children: [
           Expanded(
-            child: OutlinedButton.icon(
-              onPressed: swap,
-              icon: const Icon(Icons.swap_horiz_rounded, size: 20),
-              label: const Text('Trocar folga'),
+            child: QuickActionTile(
+              icon: Icons.swap_horiz_rounded,
+              label: 'Trocar folga',
+              onTap: swap,
             ),
           ),
           const SizedBox(width: 10),
           Expanded(
-            child: OutlinedButton.icon(
-              onPressed: exportPdf,
-              icon: const Icon(Icons.picture_as_pdf_outlined, size: 20),
-              label: const Text('Exportar PDF'),
+            child: QuickActionTile(
+              icon: Icons.picture_as_pdf_outlined,
+              label: 'Exportar PDF',
+              tone: Tone.success,
+              onTap: exportPdf,
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: QuickActionTile(
+              icon: Icons.history_rounded,
+              label: 'Histórico',
+              tone: Tone.warning,
+              onTap: showSwapHistory,
             ),
           ),
         ]),
-        Align(
-          alignment: Alignment.centerRight,
-          child: TextButton.icon(
-            onPressed: showSwapHistory,
-            icon: const Icon(Icons.history_rounded, size: 18),
-            label: const Text('Histórico de trocas'),
-          ),
-        ),
-        const SizedBox(height: 10),
+        const SizedBox(height: 26),
         Row(children: [
           const Expanded(
             child: Text(
@@ -1677,20 +1756,20 @@ class _HomePageState extends State<HomePage> {
               ),
             ),
           ),
-          StatusPill('${employees.length} pessoas'),
+          StatusPill(total == 1 ? '1 pessoa' : '$total pessoas'),
         ]),
         const SizedBox(height: 4),
         const Text(
-          'Toque em um funcionário para ver a escala completa do mês.',
-          style: TextStyle(fontSize: 12, color: AppColors.muted),
+          'Toque em um cartão para abrir o calendário completo do mês.',
+          style: TextStyle(fontSize: 12.5, color: AppColors.muted, height: 1.4),
         ),
         const SizedBox(height: 12),
-        const Wrap(spacing: 16, runSpacing: 6, children: [
-          LegendDot(AppColors.blue600, 'Trabalho'),
-          LegendDot(AppColors.teal600, 'Folga'),
-          LegendDot(AppColors.faint, 'Sem escala'),
-        ]),
-        const SizedBox(height: 14),
+        ScheduleLegend(
+          showHalf: halfSet.isNotEmpty,
+          showNone: scheduled < total,
+          showToday: days.any((d) => iso(d) == todayIso),
+        ),
+        const SizedBox(height: 16),
         if (employees.isEmpty)
           const SoftCard(
             child: Row(children: [
@@ -1704,8 +1783,7 @@ class _HomePageState extends State<HomePage> {
               ),
             ]),
           ),
-        ...employees.map((e) =>
-            scheduleCard(e, days, monthStates(e['id'] as int, days), todayIso)),
+        ...cards,
       ],
     );
   }
@@ -1714,174 +1792,150 @@ class _HomePageState extends State<HomePage> {
     Map<String, Object?> e,
     List<DateTime> days,
     List<int?> states,
-    String todayIso,
-  ) {
+    String todayIso, {
+    required Set<int> halfSet,
+    required bool showStore,
+  }) {
     final count = states.where((v) => v == 1).length;
     final offCount = states.where((v) => v == 0).length;
     final hasPlan = states.any((v) => v != null);
     final target = (e['target_hours'] as num?)?.toInt() ?? 42;
     final plans = shiftPlansFor(e, days, states);
+    final hours = monthHours(e, days, states);
 
-    Widget timeChip(IconData icon, Color color, String text) => Container(
-          padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 9),
-          decoration: BoxDecoration(
-            color: Colors.white,
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: AppColors.line),
-          ),
-          child: Row(mainAxisSize: MainAxisSize.min, children: [
-            Icon(icon, size: 15, color: color),
-            const SizedBox(width: 7),
-            Text(
-              text,
-              style: const TextStyle(
-                fontSize: 13,
-                fontWeight: FontWeight.w800,
-                color: AppColors.ink,
-              ),
-            ),
-          ]),
-        );
-
-    // Resumo visual: a rotina principal em destaque e exceções em uma linha.
-    Widget planBlock(ShiftPlan plan, {required bool showLabel, required bool first}) {
-      String clock(String range) => range.replaceFirst(' - ', ' – ');
-      final halfDayName = 'Rotina com meio período';
-      final extra = plan.adjustmentMinutes;
-      return Padding(
-        padding: EdgeInsets.only(top: first ? 0 : 12),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          if (showLabel)
+    return Container(
+      margin: const EdgeInsets.only(bottom: 14),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(22),
+        boxShadow: AppShadows.soft,
+      ),
+      child: Material(
+        color: Colors.white,
+        clipBehavior: Clip.antiAlias,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(22),
+          side: const BorderSide(color: AppColors.line),
+        ),
+        child: InkWell(
+          onTap: () => showEmployeeMonth(e),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             Padding(
-              padding: const EdgeInsets.only(bottom: 7),
-              child: Row(children: [
+              padding: const EdgeInsets.fromLTRB(16, 16, 16, 16),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Row(children: [
+                  ProfileAvatar(name: e['name'] as String, role: e['role'] as String, size: 48),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      Text(
+                        e['name'] as String,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w800,
+                          color: AppColors.ink,
+                          fontSize: 16,
+                          letterSpacing: -0.2,
+                        ),
+                      ),
+                      const SizedBox(height: 3),
+                      Text(
+                        showStore ? '${e['role']} · ${e['store']}' : '${e['role']}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(color: AppColors.muted, fontSize: 12.5),
+                      ),
+                    ]),
+                  ),
+                  if (!hasPlan) ...[
+                    const SizedBox(width: 8),
+                    const StatusPill('Sem escala',
+                        tone: Tone.warning, icon: Icons.info_outline_rounded),
+                  ],
+                ]),
+                const SizedBox(height: 16),
+                if (hasPlan)
+                  MonthOverview(
+                    workDays: count,
+                    offDays: offCount,
+                    hours: hours,
+                    days: days,
+                    states: states,
+                    halfWeekdays: halfSet,
+                    todayIso: todayIso,
+                    startLabel: shortDate(days.first),
+                    endLabel: shortDate(days.last),
+                  )
+                else
+                  const InfoBanner(
+                    text: 'Escala ainda não gerada. Use "Gerar escala do mês" no topo da página.',
+                  ),
+                const SizedBox(height: 12),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    color: AppColors.field,
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(color: AppColors.line),
+                  ),
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Row(children: [
+                      const Icon(Icons.schedule_rounded,
+                          size: 16, color: AppColors.blue600),
+                      const SizedBox(width: 7),
+                      const Expanded(
+                        child: Text(
+                          'HORÁRIO DE TRABALHO',
+                          style: TextStyle(
+                            fontSize: 10,
+                            letterSpacing: 1.2,
+                            fontWeight: FontWeight.w800,
+                            color: AppColors.muted,
+                          ),
+                        ),
+                      ),
+                      Text(
+                        'Meta $target h/sem',
+                        style: const TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w700,
+                          color: AppColors.muted,
+                        ),
+                      ),
+                    ]),
+                    const SizedBox(height: 12),
+                    ShiftSummary(plans: plans),
+                  ]),
+                ),
+              ]),
+            ),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
+              decoration: const BoxDecoration(
+                color: AppColors.blue50,
+                border: Border(top: BorderSide(color: AppColors.blue100)),
+              ),
+              child: const Row(children: [
+                Icon(Icons.calendar_month_rounded, size: 17, color: AppColors.blue600),
+                SizedBox(width: 8),
                 Expanded(
                   child: Text(
-                    plan.hasHalfDay ? halfDayName : 'Rotina normal',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: AppColors.blue600),
+                    'Ver calendário completo do mês',
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w800,
+                      color: AppColors.blue600,
+                    ),
                   ),
                 ),
-                if (plan.weeks > 0)
-                  Text('${plan.weeks} sem.', style: const TextStyle(fontSize: 10, color: AppColors.muted)),
+                Icon(Icons.chevron_right_rounded, color: AppColors.blue600),
               ]),
             ),
-          Wrap(spacing: 7, runSpacing: 7, children: [
-            for (var i = 0; i < plan.periods.length; i++)
-              timeChip(
-                i == 0 ? Icons.wb_sunny_outlined : Icons.wb_cloudy_outlined,
-                i == 0 ? AppColors.blue600 : AppColors.teal600,
-                clock(plan.periods[i]),
-              ),
-            if (plan.hasHalfDay)
-              timeChip(Icons.timelapse_rounded, AppColors.gold600, clock(plan.halfPeriod!)),
-          ]),
-          if (extra != 0)
-            Padding(
-              padding: const EdgeInsets.only(top: 6),
-              child: Row(children: [
-                const Icon(Icons.auto_awesome_rounded, size: 13, color: AppColors.teal600),
-                const SizedBox(width: 5),
-                Text(
-                  extra > 0 ? '+${durLabel(extra)} por dia' : '-${durLabel(-extra)} por dia',
-                  style: const TextStyle(fontSize: 10.5, color: AppColors.teal600, fontWeight: FontWeight.w700),
-                ),
-              ]),
-            ),
-        ]),
-      );
-    }
-
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTap: () => showEmployeeMonth(e),
-      child: SoftCard(
-      padding: const EdgeInsets.all(16),
-      margin: const EdgeInsets.only(bottom: 14),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Row(children: [
-          ProfileAvatar(name: e['name'] as String, role: e['role'] as String, size: 48),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text(
-                e['name'] as String,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  fontWeight: FontWeight.w800,
-                  color: AppColors.ink,
-                  fontSize: 15.5,
-                  letterSpacing: -0.2,
-                ),
-              ),
-              const SizedBox(height: 3),
-              Text(
-                '${e['role']} · ${e['store']}',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(color: AppColors.muted, fontSize: 12),
-              ),
-            ]),
-          ),
-          const SizedBox(width: 8),
-          StatusPill(
-            hasPlan ? '$count trab. · $offCount folgas' : 'Sem escala',
-            tone: hasPlan ? Tone.success : Tone.warning,
-            icon: hasPlan ? Icons.check_circle_outline_rounded : Icons.info_outline_rounded,
-          ),
-          const Icon(Icons.chevron_right_rounded, color: AppColors.muted),
-        ]),
-        const SizedBox(height: 14),
-        Container(
-          width: double.infinity,
-          padding: const EdgeInsets.all(14),
-          decoration: BoxDecoration(
-            color: AppColors.field,
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: AppColors.line),
-          ),
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Row(children: [
-              const Icon(Icons.schedule_rounded,
-                  size: 16, color: AppColors.blue600),
-              const SizedBox(width: 7),
-              const Text(
-                'JORNADA EFETIVA',
-                style: TextStyle(
-                  fontSize: 9.5,
-                  letterSpacing: 1.2,
-                  fontWeight: FontWeight.w800,
-                  color: AppColors.muted,
-                ),
-              ),
-              const Spacer(),
-              StatusPill('$target h / semana'),
-            ]),
-            const SizedBox(height: 11),
-            for (var i = 0; i < plans.length; i++)
-              planBlock(plans[i], showLabel: plans.length > 1, first: i == 0),
           ]),
         ),
-        const SizedBox(height: 12),
-        Row(children: [
-          const Icon(Icons.calendar_month_rounded,
-              size: 16, color: AppColors.blue600),
-          const SizedBox(width: 7),
-          const Expanded(
-            child: Text(
-              'Ver escala completa do mês',
-              style: TextStyle(
-                fontSize: 12.5,
-                fontWeight: FontWeight.w800,
-                color: AppColors.blue600,
-              ),
-            ),
-          ),
-        ]),
-      ]),
-    ));
+      ),
+    );
   }
 
   // ---------------------------------------------------------------------------
