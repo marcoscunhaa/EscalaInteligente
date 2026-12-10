@@ -7,7 +7,9 @@ import 'data/local_database.dart';
 import 'domain/schedule_engine.dart';
 import 'reports/team_schedule_report.dart';
 import 'theme/app_theme.dart';
+import 'domain/settings_signature.dart';
 import 'widgets/schedule_widgets.dart';
+import 'widgets/settings_widgets.dart';
 import 'widgets/ui_kit.dart';
 
 void main() async {
@@ -55,6 +57,7 @@ class _HomePageState extends State<HomePage> {
   ExtraMinutesPrefs extraPrefs = const ExtraMinutesPrefs();
   List<Map<String, Object?>> swapLogs = [];
   String? dataPath;
+  String? savedSettings;
 
   static const dayNames = ['Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb', 'Dom'];
   static const monthNames = [
@@ -136,6 +139,7 @@ class _HomePageState extends State<HomePage> {
               .toSet();
       dataPath = LocalDatabase.instance.dataDirectory;
       loading = false;
+      savedSettings = settingsSignatureNow();
     });
     await loadSwapLogs();
   }
@@ -174,6 +178,7 @@ class _HomePageState extends State<HomePage> {
             .cast<int>()
             .toSet();
         extraPrefs = extraPrefsFrom(settings.first);
+        savedSettings = settingsSignatureNow();
       });
     }
     await loadSwapLogs();
@@ -1942,432 +1947,324 @@ class _HomePageState extends State<HomePage> {
   // Aba Ajustes
   // ---------------------------------------------------------------------------
 
-  Widget _settingCard({
-    required IconData icon,
-    required Tone tone,
-    required String title,
-    required String subtitle,
-    required List<Widget> children,
-  }) =>
-      SoftCard(
-        padding: const EdgeInsets.all(18),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Row(children: [
-            IconBadge(icon, tone: tone),
-            const SizedBox(width: 13),
-            Expanded(
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text(
-                  title,
-                  style: const TextStyle(
-                    fontWeight: FontWeight.w800,
-                    fontSize: 15.5,
-                    color: AppColors.ink,
-                    letterSpacing: -0.2,
-                  ),
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  subtitle,
-                  style: const TextStyle(
-                      fontSize: 12, color: AppColors.muted, height: 1.35),
-                ),
-              ]),
-            ),
-          ]),
-          const SizedBox(height: 16),
-          ...children,
-        ]),
+  /// Assinatura das preferências em tela, para detectar alterações não salvas.
+  String settingsSignatureNow() => settingsSignature(
+        target: targetHours,
+        openDays: openDays,
+        priorityDays: priorityDays,
+        halfDays: halfDays,
+        extra: extraPrefs,
+        minStaffByTeam: {for (final t in teamNames) t: minStaffFor(t)},
       );
 
-  /// Contador do mínimo de pessoas trabalhando de UMA equipe (loja).
-  Widget _teamStepper(String team) {
-    final value = minStaffFor(team);
-    final size = employees.where((e) => e['store'] == team).length;
-    return Container(
-      margin: const EdgeInsets.only(bottom: 10),
-      padding: const EdgeInsets.all(6),
-      decoration: BoxDecoration(
-        color: AppColors.field,
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: AppColors.line),
-      ),
-      child: Row(children: [
-        IconButton.filledTonal(
-          onPressed: value > 1
-              ? () => setState(() => minStaffByStore[team] = value - 1)
-              : null,
-          icon: const Icon(Icons.remove_rounded),
-        ),
-        Expanded(
-          child: Column(mainAxisSize: MainAxisSize.min, children: [
-            Text(
-              team,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(
-                  fontSize: 12.5,
-                  fontWeight: FontWeight.w800,
-                  color: AppColors.ink),
-            ),
-            Text(
-              '$value',
-              style: const TextStyle(
-                fontSize: 26,
-                fontWeight: FontWeight.w800,
-                color: AppColors.ink,
-                letterSpacing: -0.6,
-                height: 1.1,
-              ),
-            ),
-            Text(
-              value > size
-                  ? 'mínimo maior que a equipe ($size pessoa${size == 1 ? '' : 's'})'
-                  : value == 1
-                      ? 'funcionário trabalhando · equipe de $size'
-                      : 'funcionários trabalhando · equipe de $size',
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                  fontSize: 11.5,
-                  color: value > size ? AppColors.rose600 : AppColors.muted),
-            ),
-          ]),
-        ),
-        IconButton.filledTonal(
-          onPressed: value < 20
-              ? () => setState(() => minStaffByStore[team] = value + 1)
-              : null,
-          icon: const Icon(Icons.add_rounded),
-        ),
-      ]),
-    );
-  }
+  bool get settingsDirty =>
+      savedSettings != null && savedSettings != settingsSignatureNow();
 
-  /// Escolha entre dia normal e meio período para sábado e domingo.
-  Widget _weekendMode(int dayIndex) {
-    final open = openDays.contains(dayIndex);
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 12),
-      child: Row(children: [
-        SizedBox(
-          width: 74,
-          child: Text(
-            dayIndex == 5 ? 'Sábado' : 'Domingo',
-            style: TextStyle(
-                fontWeight: FontWeight.w800,
-                color: open ? AppColors.ink : AppColors.faint),
-          ),
-        ),
-        Expanded(
-          child: SegmentedButton<bool>(
-            showSelectedIcon: false,
-            segments: const [
-              ButtonSegment(value: false, label: Text('Normal')),
-              ButtonSegment(value: true, label: Text('Meio período')),
-            ],
-            selected: {halfDays.contains(dayIndex)},
-            onSelectionChanged: open
-                ? (v) => setState(() {
-                      if (v.first) {
-                        halfDays.add(dayIndex);
-                      } else {
-                        halfDays.remove(dayIndex);
-                      }
-                    })
-                : null,
-          ),
-        ),
-      ]),
-    );
-  }
+  void toggleDay(Set<int> days, int i) => setState(() {
+        if (!days.remove(i)) days.add(i);
+      });
 
-  /// Escolha de onde incrementar os minutos extras (semana ou meio período).
-  /// [allowInterval] é falso no meio período, que é direto e não tem intervalo.
-  Widget _extraChoice({
-    required String title,
-    required ExtraPlacement value,
-    required bool allowInterval,
-    required String Function(ExtraPlacement) describe,
-    required ValueChanged<ExtraPlacement> onChanged,
-  }) =>
-      Padding(
-        padding: const EdgeInsets.only(bottom: 14),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text(title,
-              style: const TextStyle(
-                  fontWeight: FontWeight.w800, color: AppColors.ink)),
-          const SizedBox(height: 8),
-          SizedBox(
-            width: double.infinity,
-            child: SegmentedButton<ExtraPlacement>(
-              showSelectedIcon: false,
-              segments: [
-                if (allowInterval)
-                  const ButtonSegment(
-                      value: ExtraPlacement.interval, label: Text('Intervalo')),
-                const ButtonSegment(
-                    value: ExtraPlacement.start, label: Text('Entrada')),
-                const ButtonSegment(
-                    value: ExtraPlacement.end, label: Text('Saída')),
-              ],
-              selected: {value},
-              onSelectionChanged: (v) => setState(() => onChanged(v.first)),
-            ),
-          ),
-          const SizedBox(height: 8),
-          Text(describe(value),
-              style: const TextStyle(
-                  fontSize: 12, color: AppColors.muted, height: 1.45)),
-        ]),
-      );
+  static const _placementOptions = [
+    ChoiceOption(
+      value: ExtraPlacement.interval,
+      label: 'Intervalo',
+      caption: 'Encurta o intervalo',
+      icon: Icons.free_breakfast_outlined,
+    ),
+    ChoiceOption(
+      value: ExtraPlacement.start,
+      label: 'Entrada',
+      caption: 'Começa mais cedo',
+      icon: Icons.login_rounded,
+    ),
+    ChoiceOption(
+      value: ExtraPlacement.end,
+      label: 'Saída',
+      caption: 'Termina mais tarde',
+      icon: Icons.logout_rounded,
+    ),
+  ];
 
-  Widget _dayChips(Set<int> selected, {Color? selectedColor, Color? checkColor}) =>
-      Wrap(
-        spacing: 8,
-        runSpacing: 8,
-        children: List.generate(
-          7,
-          (i) => FilterChip(
-            label: Text(dayNames[i]),
-            selected: selected.contains(i),
-            selectedColor: selectedColor,
-            checkmarkColor: checkColor,
-            onSelected: (v) {
-              setState(() {
-                if (v) {
-                  selected.add(i);
-                } else {
-                  selected.remove(i);
-                }
-              });
-            },
+  static const _weekendPlacementOptions = [
+    ChoiceOption(
+      value: ExtraPlacement.start,
+      label: 'Entrada',
+      caption: 'Começa mais cedo',
+      icon: Icons.login_rounded,
+    ),
+    ChoiceOption(
+      value: ExtraPlacement.end,
+      label: 'Saída',
+      caption: 'Termina mais tarde',
+      icon: Icons.logout_rounded,
+    ),
+  ];
+
+  String _weekDescription(ExtraPlacement p) => switch (p) {
+        ExtraPlacement.interval =>
+          'Reduz o intervalo (só o que passa de 1 h). Se ainda faltar, estende a saída.',
+        ExtraPlacement.end =>
+          'Mantém o intervalo e a entrada; o expediente termina mais tarde.',
+        ExtraPlacement.start =>
+          'Mantém o intervalo e a saída; o expediente começa mais cedo.',
+      };
+
+  Widget _subLabel(String text) => Padding(
+        padding: const EdgeInsets.only(bottom: 8),
+        child: Text(
+          text,
+          style: const TextStyle(
+            fontSize: 12.5,
+            fontWeight: FontWeight.w800,
+            color: AppColors.ink,
           ),
         ),
       );
 
-  Widget settingsPage() => ListView(
-        padding: const EdgeInsets.fromLTRB(20, 4, 20, 28),
+  Widget _hintText(String text, {Color color = AppColors.muted}) => Padding(
+        padding: const EdgeInsets.only(top: 10),
+        child: Text(text,
+            style: TextStyle(fontSize: 12, color: color, height: 1.45)),
+      );
+
+  Widget settingsPage() {
+    const total = 6;
+    final dirty = settingsDirty;
+    final tooFewDays = openDays.length < 5;
+    final weekendHalf = halfDays.where((d) => d == 5 || d == 6).toList()..sort();
+    final mins = [for (final t in teamNames) minStaffFor(t)];
+    final String? minSummary = mins.isEmpty
+        ? null
+        : (mins.toSet().length == 1 ? 'mín. ${mins.first}' : 'mín. variado');
+    final prioritySorted = priorityDays.toList()..sort();
+    final prioritySummary = prioritySorted.isEmpty
+        ? 'Nenhum'
+        : prioritySorted.length <= 2
+            ? prioritySorted.map((i) => dayNames[i]).join(' e ')
+            : '${prioritySorted.length} dias';
+    final weekLabel = switch (extraPrefs.week) {
+      ExtraPlacement.interval => 'Intervalo',
+      ExtraPlacement.start => 'Entrada',
+      ExtraPlacement.end => 'Saída',
+    };
+
+    return Stack(children: [
+      ListView(
+        padding: const EdgeInsets.fromLTRB(20, 4, 20, 110),
         children: [
           const SectionHeader(
             eyebrow: 'AJUSTES',
             title: 'Preferências',
-            subtitle: 'Ajuste o funcionamento da sua operação.',
+            subtitle: 'Siga os passos e salve tudo de uma vez.',
           ),
-          _settingCard(
+          Align(
+            alignment: Alignment.centerLeft,
+            child: Padding(
+              padding: const EdgeInsets.only(bottom: 14),
+              child: StatusPill(
+                dirty ? 'Alterações não salvas' : 'Tudo salvo',
+                tone: dirty ? Tone.warning : Tone.success,
+                icon: dirty
+                    ? Icons.edit_note_rounded
+                    : Icons.check_circle_outline_rounded,
+              ),
+            ),
+          ),
+          // 1 — Carga horária
+          SettingsSection(
+            step: 1,
+            total: total,
             icon: Icons.timelapse_rounded,
-            tone: Tone.brand,
-            title: 'Carga horária da equipe',
-            subtitle: 'A mesma meta será aplicada a todos os funcionários.',
+            title: 'Carga horária',
+            subtitle: 'A mesma meta semanal para todos os funcionários.',
+            summary: '$targetHours h',
             children: [
-              SizedBox(
-                width: double.infinity,
-                child: SegmentedButton<int>(
-                  segments: const [
-                    ButtonSegment(
-                        value: 40,
-                        label: Text('40 horas'),
-                        icon: Icon(Icons.schedule_rounded)),
-                    ButtonSegment(
-                        value: 42,
-                        label: Text('42 horas'),
-                        icon: Icon(Icons.bolt_rounded)),
-                  ],
-                  selected: {targetHours},
-                  onSelectionChanged: (v) => setState(() => targetHours = v.first),
-                ),
-              ),
-              const SizedBox(height: 12),
-              const Text(
-                'O sistema calcula a duração diária e ajusta o retorno do intervalo ou o horário de saída para completar a meta.',
-                style: TextStyle(
-                    fontSize: 12, color: AppColors.muted, height: 1.45),
-              ),
-              const SizedBox(height: 14),
-              SizedBox(
-                width: double.infinity,
-                child: FilledButton.icon(
-                  onPressed: saveDays,
-                  icon: const Icon(Icons.save_rounded, size: 19),
-                  label: const Text('Aplicar à equipe'),
-                ),
-              ),
-            ],
-          ),
-          _settingCard(
-            icon: Icons.storefront_rounded,
-            tone: Tone.brand,
-            title: 'Dias de funcionamento',
-            subtitle: 'Selecione os dias em que a loja abre.',
-            children: [
-              _dayChips(openDays),
-              const SizedBox(height: 12),
-              Row(children: [
-                Icon(
-                  openDays.length < 5
-                      ? Icons.error_outline_rounded
-                      : Icons.check_circle_outline_rounded,
-                  size: 15,
-                  color: openDays.length < 5
-                      ? AppColors.rose600
-                      : AppColors.teal600,
-                ),
-                const SizedBox(width: 6),
-                Expanded(
-                  child: Text(
-                    openDays.length < 5
-                        ? 'Marque pelo menos 5 dias para permitir a escala 5×2.'
-                        : '${openDays.length} dias abertos por semana.',
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
-                      color: openDays.length < 5
-                          ? AppColors.rose600
-                          : AppColors.muted,
-                    ),
+              ChoiceTiles<int>(
+                selected: targetHours,
+                onChanged: (v) => setState(() => targetHours = v),
+                options: const [
+                  ChoiceOption(
+                    value: 40,
+                    label: '40 horas',
+                    caption: 'Por semana',
+                    icon: Icons.schedule_rounded,
                   ),
-                ),
-              ]),
-              const SizedBox(height: 14),
-              SizedBox(
-                width: double.infinity,
-                child: FilledButton(
-                  onPressed: openDays.length < 5 ? null : saveDays,
-                  child: const Text('Salvar dias de funcionamento'),
-                ),
+                  ChoiceOption(
+                    value: 42,
+                    label: '42 horas',
+                    caption: 'Por semana',
+                    icon: Icons.more_time_rounded,
+                  ),
+                ],
+              ),
+              const ExpandableHint(
+                text:
+                    'O sistema calcula a duração diária e ajusta o retorno do intervalo ou o horário de saída para completar a meta.',
               ),
             ],
           ),
-          _settingCard(
-            icon: Icons.groups_2_rounded,
-            tone: Tone.success,
+          const SizedBox(height: 14),
+          // 2 — Dias de funcionamento
+          SettingsSection(
+            step: 2,
+            total: total,
+            icon: Icons.storefront_rounded,
+            title: 'Dias de funcionamento',
+            subtitle: 'Toque nos dias em que a operação abre.',
+            summary: '${openDays.length} dias',
+            tone: tooFewDays ? Tone.danger : Tone.brand,
+            children: [
+              DayToggleRow(
+                selected: openDays,
+                onToggle: (i) => toggleDay(openDays, i),
+              ),
+              _hintText(
+                tooFewDays
+                    ? 'Marque pelo menos 5 dias para permitir a escala 5×2.'
+                    : '${openDays.length} dias abertos por semana.',
+                color: tooFewDays ? AppColors.rose600 : AppColors.muted,
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          // 3 — Equipe mínima
+          SettingsSection(
+            step: 3,
+            total: total,
+            icon: Icons.groups_rounded,
             title: 'Equipe mínima por dia',
-            subtitle:
-                'Defina o mínimo de pessoas trabalhando em cada equipe nos dias abertos.',
+            subtitle: 'Quantas pessoas precisam trabalhar em cada equipe.',
+            summary: minSummary,
+            tone: Tone.success,
             children: [
               if (teamNames.isEmpty)
-                const Padding(
-                  padding: EdgeInsets.only(bottom: 10),
-                  child: Text(
-                    'Cadastre funcionários para definir o mínimo de cada equipe.',
-                    style: TextStyle(fontSize: 12.5, color: AppColors.muted),
-                  ),
+                const Text(
+                  'Cadastre funcionários na aba Equipe para definir o mínimo de cada equipe.',
+                  style: TextStyle(
+                      fontSize: 12.5, color: AppColors.muted, height: 1.45),
                 )
               else
-                ...teamNames.map(_teamStepper),
-              const SizedBox(height: 2),
-              const Text(
-                'Exemplo: com 3 pessoas na equipe e mínimo de 2, apenas 1 poderá folgar por dia. Se alguma equipe tiver menos pessoas que o seu mínimo, a geração será bloqueada.',
-                style: TextStyle(
-                    fontSize: 12, color: AppColors.muted, height: 1.45),
-              ),
-              const SizedBox(height: 14),
-              SizedBox(
-                width: double.infinity,
-                child: OutlinedButton.icon(
-                  onPressed: saveDays,
-                  icon: const Icon(Icons.save_rounded, size: 19),
-                  label: const Text('Salvar equipe mínima'),
-                ),
+                for (final team in teamNames)
+                  TeamStaffStepper(
+                    team: team,
+                    people: employees.where((e) => e['store'] == team).length,
+                    value: minStaffFor(team).clamp(1, 20).toInt(),
+                    onChanged: (v) => setState(() => minStaffByStore[team] = v),
+                  ),
+              const ExpandableHint(
+                text:
+                    'Exemplo: com 3 pessoas na equipe e mínimo de 2, apenas 1 poderá folgar por dia. Se alguma equipe tiver menos pessoas que o seu mínimo, a geração será bloqueada.',
               ),
             ],
           ),
-          _settingCard(
-            icon: Icons.wb_twilight_rounded,
-            tone: Tone.warning,
+          const SizedBox(height: 14),
+          // 4 — Sábado e domingo
+          SettingsSection(
+            step: 4,
+            total: total,
+            icon: Icons.weekend_rounded,
             title: 'Sábado e domingo',
-            subtitle: 'Informe se a loja funciona o dia todo ou só meio período.',
+            subtitle: 'Escolha se o dia é inteiro ou só meio período.',
+            summary: weekendHalf.isEmpty
+                ? 'Dia todo'
+                : 'Meio: ${weekendHalf.map((i) => dayNames[i]).join(' e ')}',
+            tone: Tone.warning,
             children: [
-              _weekendMode(5),
-              _weekendMode(6),
-              const Text(
-                'Quem trabalha em um dia de meio período faz metade da jornada nesse dia, e os demais dias da semana ficam um pouco mais longos para fechar a meta de horas. A escala continua 5×2 (cinco dias de trabalho e dois de folga) e evita combinações que passariam de 10 horas em um dia.',
-                style: TextStyle(
-                    fontSize: 12, color: AppColors.muted, height: 1.45),
+              WeekendDayCard(
+                day: 'Sábado',
+                open: openDays.contains(5),
+                half: halfDays.contains(5),
+                onChanged: (v) => setState(() {
+                  if (v) {
+                    halfDays.add(5);
+                  } else {
+                    halfDays.remove(5);
+                  }
+                }),
               ),
-              const SizedBox(height: 14),
-              SizedBox(
-                width: double.infinity,
-                child: OutlinedButton.icon(
-                  onPressed: saveDays,
-                  icon: const Icon(Icons.save_rounded, size: 19),
-                  label: const Text('Salvar fim de semana'),
-                ),
+              WeekendDayCard(
+                day: 'Domingo',
+                open: openDays.contains(6),
+                half: halfDays.contains(6),
+                onChanged: (v) => setState(() {
+                  if (v) {
+                    halfDays.add(6);
+                  } else {
+                    halfDays.remove(6);
+                  }
+                }),
+              ),
+              const ExpandableHint(
+                text:
+                    'No meio período, as horas que faltam são distribuídas nos outros dias, que ficam um pouco mais longos. A escala continua 5×2 e nenhum dia passa de 10 horas.',
               ),
             ],
           ),
-          _settingCard(
+          const SizedBox(height: 14),
+          // 5 — Minutos extras
+          SettingsSection(
+            step: 5,
+            total: total,
             icon: Icons.more_time_rounded,
-            tone: Tone.brand,
             title: 'Minutos extras da jornada',
-            subtitle:
-                'Escolha onde incrementar os minutos que faltam para fechar a meta de horas.',
+            subtitle: 'Onde entra a diferença para fechar a carga horária.',
+            summary: weekLabel,
+            tone: Tone.brand,
             children: [
-              _extraChoice(
-                title: 'Dias inteiros (semana e fim de semana normal)',
-                value: extraPrefs.week,
-                allowInterval: true,
-                describe: (p) => switch (p) {
-                  ExtraPlacement.interval =>
-                    'Reduz o intervalo (só o que passa de 1 h). Se ainda faltar, estende a saída.',
-                  ExtraPlacement.end =>
-                    'Mantém o intervalo e a entrada; o expediente termina mais tarde.',
-                  ExtraPlacement.start =>
-                    'Mantém o intervalo e a saída; o expediente começa mais cedo.',
-                },
-                onChanged: (p) => extraPrefs = extraPrefs.copyWith(week: p),
+              _subLabel('Dias inteiros (semana e fim de semana normal)'),
+              ChoiceTiles<ExtraPlacement>(
+                selected: extraPrefs.week,
+                options: _placementOptions,
+                onChanged: (v) => setState(
+                    () => extraPrefs = extraPrefs.copyWith(week: v)),
               ),
-              _extraChoice(
-                title: 'Sábado e domingo em meio período',
-                value: extraPrefs.weekendPlacement,
-                allowInterval: false,
-                describe: (p) => p == ExtraPlacement.start
+              _hintText(_weekDescription(extraPrefs.week)),
+              const SizedBox(height: 18),
+              _subLabel('Sábado e domingo em meio período'),
+              ChoiceTiles<ExtraPlacement>(
+                selected: extraPrefs.weekendPlacement,
+                options: _weekendPlacementOptions,
+                onChanged: (v) => setState(() =>
+                    extraPrefs = extraPrefs.copyWith(weekend: v)),
+              ),
+              _hintText(
+                extraPrefs.weekendPlacement == ExtraPlacement.start
                     ? 'O meio período é direto, sem intervalo: a diferença entra antes, e o expediente começa mais cedo.'
                     : 'O meio período é direto, sem intervalo: a diferença entra depois, e o expediente termina mais tarde.',
-                onChanged: (p) => extraPrefs = extraPrefs.copyWith(weekend: p),
               ),
-              const Text(
+              if (weekendHalf.isEmpty)
+                _hintText(
+                  'Esta escolha só vale quando sábado ou domingo for meio período (passo 4).',
+                  color: AppColors.faint,
+                ),
+              _hintText(
                 'A escolha vale para toda a equipe e muda só o horário exibido (no app e no PDF); os dias de trabalho e de folga não mudam.',
-                style: TextStyle(
-                    fontSize: 12, color: AppColors.muted, height: 1.45),
-              ),
-              const SizedBox(height: 14),
-              SizedBox(
-                width: double.infinity,
-                child: OutlinedButton.icon(
-                  onPressed: saveDays,
-                  icon: const Icon(Icons.save_rounded, size: 19),
-                  label: const Text('Salvar minutos extras'),
-                ),
               ),
             ],
           ),
-          _settingCard(
-            icon: Icons.trending_up_rounded,
-            tone: Tone.warning,
+          const SizedBox(height: 14),
+          // 6 — Dias de maior demanda
+          SettingsSection(
+            step: 6,
+            total: total,
+            icon: Icons.local_fire_department_rounded,
             title: 'Dias de maior demanda',
-            subtitle: 'A escala tenta manter mais pessoas trabalhando nesses dias.',
+            subtitle: 'Dias em que a equipe precisa estar completa.',
+            summary: prioritySummary,
+            tone: Tone.warning,
             children: [
-              _dayChips(priorityDays,
-                  selectedColor: AppColors.gold50,
-                  checkColor: AppColors.gold600),
-              const SizedBox(height: 12),
-              const Text(
-                'Dias marcados são prioritários: a geração evita folgas neles sempre que possível.',
-                style: TextStyle(
-                    fontSize: 12, color: AppColors.muted, height: 1.45),
+              DayToggleRow(
+                selected: priorityDays,
+                tone: Tone.warning,
+                onToggle: (i) => toggleDay(priorityDays, i),
               ),
-              const SizedBox(height: 14),
-              SizedBox(
-                width: double.infinity,
-                child: OutlinedButton.icon(
-                  onPressed: saveDays,
-                  icon: const Icon(Icons.save_rounded, size: 19),
-                  label: const Text('Salvar prioridades'),
-                ),
+              _hintText(
+                'Dias marcados são prioritários: a geração evita folgas neles sempre que possível.',
               ),
             ],
           ),
-          _settingCard(
+          const SizedBox(height: 14),
+          SettingsSection(
             icon: Icons.phonelink_lock_rounded,
             tone: Tone.success,
             title: 'Seus dados, no seu aparelho',
@@ -2398,6 +2295,7 @@ class _HomePageState extends State<HomePage> {
               ),
             ],
           ),
+          const SizedBox(height: 14),
           Container(
             padding: const EdgeInsets.all(16),
             decoration: BoxDecoration(
@@ -2440,5 +2338,18 @@ class _HomePageState extends State<HomePage> {
             ),
           ),
         ],
-      );
+      ),
+      Positioned(
+        left: 0,
+        right: 0,
+        bottom: 0,
+        child: SettingsSaveBar(
+          visible: dirty,
+          blockedReason:
+              tooFewDays ? 'Marque pelo menos 5 dias de funcionamento' : null,
+          onSave: saveDays,
+        ),
+      ),
+    ]);
+  }
 }

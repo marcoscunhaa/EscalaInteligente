@@ -13,6 +13,7 @@ on:
       - feat/remake-visual-escala-mobile
       - feature/extra-minutos-posicao
       - feature/remake-visual-aba-escala
+      - feature/remake-visual-ajustes
     paths:
       - "mobile/**"
       - ".github/workflows/mobile-build.yml"
